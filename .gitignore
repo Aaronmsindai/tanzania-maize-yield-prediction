@@ -1,0 +1,5 @@
+jupyter-env/
+.ipynb_checkpoints/
+*.xlsx
+*.csv
+data/
