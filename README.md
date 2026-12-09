@@ -11,7 +11,7 @@ The ultimate goal is to output a "Yield Risk Score" that microfinance institutio
 - **Total valid records**: ~8,000+ (after data cleaning).
 - **Target Variable**: `Yield_ton_ha_` (Yield in tons per hectare).
 
-## ⚙️ Methodology & Progress
+## ⚙️ Methodology
 1. **Data Cleaning**: 
    - Removed missing yield values.
    - Removed extreme outliers (filtered yields to be between 0.1 and 10 tons/hectare to prevent data entry errors from skewing the model).
@@ -19,25 +19,47 @@ The ultimate goal is to output a "Yield Risk Score" that microfinance institutio
    - Extracted spatial features: `GPS_lat`, `GPS_lon`.
    - Applied Label Encoding to regional categorical IDs: `L1_GID`, `L2_GID`, `L3_GID`.
    - Applied a Log transformation to the target variable (`Yield_ton_ha_`) to handle agricultural data skewness.
-3. **Modeling**:
-   - **Baseline**: Linear Regression with basic features (Result: R² = -0.102).
-   - **Upgraded Model**: **Random Forest Regressor** using regional and spatial features.
-   - **Current Result**: **R² = 0.126** (Model is successfully learning spatial yield variations).
-   - 
 
-## 📈 Feature Importance
+## 📈 Regression Modeling (Yield Prediction)
+- **Baseline**: Linear Regression with basic features (Result: R² = -0.102).
+- **Upgraded Model**: **Random Forest Regressor** using regional and spatial features.
+- **Current Result**: **R² = 0.126** (Model is successfully learning spatial yield variations).
+
+### Feature Importance
 Based on the Random Forest model, spatial and regional features (`L1_GID`, `L2_GID`, `GPS_lat`, `GPS_lon`) were the strongest predictors of yield. This highlights the critical role of geography and regional climate in agricultural risk assessment.
 
-*(See chart in `reports/feature_importance.png`)*
 ![Feature Importance](reports/feature_importance.png)
 
-## 🚀 Next Steps
+## 🎯 Classification Model (Credit Risk Assessment)
+To simulate a real-world lending scenario, the continuous yield prediction was converted into a binary classification task: predicting whether a farm would achieve a **High Yield (>= 1.0 ton/ha)** or **Low Yield**.
+- **Model**: Random Forest Classifier (`class_weight='balanced'`)
+- **ROC-AUC Score**: **0.713** (Excellent predictive power for agricultural data)
+- **Business Application**: Microfinance institutions can use this probability score to set a lending threshold. By identifying high-probability farms, the bank can confidently approve agricultural loans while minimizing default risk.
+
+![ROC Curve](reports/roc_curve.png)
+
+## 🌐 Interactive Web Application
+To make this model accessible to non-technical users (e.g., loan officers), I built an interactive web application using **Streamlit**. Users can input farm size, GPS coordinates, and the agricultural year to get a real-time credit risk prediction based on the Random Forest Classifier.
+
+*(Add your screenshot here once you take it)*
+
+## 💻 How to Run This Project Locally
+1. Clone this repository:
+   `git clone https://github.com/Aaronmsindai/tanzania-maize-yield-prediction.git`
+2. Install the required dependencies:
+   `pip install pandas scikit-learn streamlit joblib`
+3. Run the Jupyter Notebook (`01_maize_yield_baseline.ipynb`) to train the model. This will generate the `rf_credit_risk_model.pkl` file.
+4. Launch the interactive web app:
+   `streamlit run app.py`
+
+## 🚀 Future Work
 - [ ] Add climate data (rainfall/temperature proxies) to improve model accuracy.
 - [ ] Try XGBoost and hyperparameter tuning.
-- [ ] Build a simple FastAPI endpoint to serve the model predictions for a hypothetical loan application.
+- [ ] Deploy the Streamlit app to the cloud (Streamlit Community Cloud) for public access.
 
 ## 🛠️ Repository Structure
 - `notebooks/`: Jupyter notebooks for EDA and model training.
 - `reports/`: Generated charts and final analysis.
 - `src/`: Python scripts (future API and data pipelines).
+- `app.py`: Streamlit web application code.
 - `data/`: Raw data (ignored in Git due to size).
