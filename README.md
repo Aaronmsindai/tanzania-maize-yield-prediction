@@ -1,5 +1,7 @@
 # Tanzania Smallholder Maize Yield Prediction
 
+[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://tanzania-maize-yield-prediction-zr3pk7ugiqqsjuxmnzaz4f.streamlit.app/)
+
 ## 📌 Project Overview
 Access to agricultural credit is a major barrier for smallholder farmers in Tanzania. Financial institutions often lack reliable data to assess yield risks. This project aims to build a predictive machine learning model using the **GROW-Africa Database** to estimate maize yields based on spatial and farm-level features. 
 
@@ -38,28 +40,32 @@ To simulate a real-world lending scenario, the continuous yield prediction was c
 
 ![ROC Curve](reports/roc_curve.png)
 
-## 🌐 Interactive Web Application
-To make this model accessible to non-technical users (e.g., loan officers), I built an interactive web application using **Streamlit**. Users can input farm size, GPS coordinates, and the agricultural year to get a real-time credit risk prediction based on the Random Forest Classifier.
+## 🌐 Interactive Web Application (Live)
+To make this model accessible to non-technical users (e.g., loan officers), I built an interactive web application using **Streamlit** and deployed it to the cloud. Users can input farm size, GPS coordinates, and the agricultural year to get a real-time credit risk prediction based on the Random Forest Classifier.
 
-*(Add your screenshot here once you take it)*
+**👉 [Click here to try the Live App](https://tanzania-maize-yield-prediction-zr3pk7ugiqqsjuxmnzaz4f.streamlit.app/)**
+
+*(Add your screenshot here once you take it: `![Web App](reports/web_app_demo.png)`)*
 
 ## 💻 How to Run This Project Locally
 1. Clone this repository:
    `git clone https://github.com/Aaronmsindai/tanzania-maize-yield-prediction.git`
 2. Install the required dependencies:
-   `pip install pandas scikit-learn streamlit joblib`
+   `pip install -r requirements.txt`
 3. Run the Jupyter Notebook (`01_maize_yield_baseline.ipynb`) to train the model. This will generate the `rf_credit_risk_model.pkl` file.
 4. Launch the interactive web app:
    `streamlit run app.py`
 
 ## 🚀 Future Work
+- [x] Deploy the Streamlit app to the cloud (Streamlit Community Cloud) for public access.
 - [ ] Add climate data (rainfall/temperature proxies) to improve model accuracy.
 - [ ] Try XGBoost and hyperparameter tuning.
-- [ ] Deploy the Streamlit app to the cloud (Streamlit Community Cloud) for public access.
+- [ ] Map Region IDs to actual Tanzanian region names (e.g., Mbeya, Arusha) in the UI.
 
 ## 🛠️ Repository Structure
 - `notebooks/`: Jupyter notebooks for EDA and model training.
 - `reports/`: Generated charts and final analysis.
 - `src/`: Python scripts (future API and data pipelines).
 - `app.py`: Streamlit web application code.
+- `requirements.txt`: Dependencies required for cloud deployment.
 - `data/`: Raw data (ignored in Git due to size).
