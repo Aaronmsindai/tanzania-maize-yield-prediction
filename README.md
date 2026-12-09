@@ -23,6 +23,7 @@ The ultimate goal is to output a "Yield Risk Score" that microfinance institutio
    - **Baseline**: Linear Regression with basic features (Result: R² = -0.102).
    - **Upgraded Model**: **Random Forest Regressor** using regional and spatial features.
    - **Current Result**: **R² = 0.126** (Model is successfully learning spatial yield variations).
+   - 
 
 ## 📈 Feature Importance
 Based on the Random Forest model, spatial and regional features (`L1_GID`, `L2_GID`, `GPS_lat`, `GPS_lon`) were the strongest predictors of yield. This highlights the critical role of geography and regional climate in agricultural risk assessment.
