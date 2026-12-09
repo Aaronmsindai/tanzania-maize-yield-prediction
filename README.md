@@ -1,0 +1,42 @@
+# Tanzania Smallholder Maize Yield Prediction
+
+## 📌 Project Overview
+Access to agricultural credit is a major barrier for smallholder farmers in Tanzania. Financial institutions often lack reliable data to assess yield risks. This project aims to build a predictive machine learning model using the **GROW-Africa Database** to estimate maize yields based on spatial and farm-level features. 
+
+The ultimate goal is to output a "Yield Risk Score" that microfinance institutions can use to make data-driven lending decisions, supporting agricultural development in Tanzania.
+
+## 📊 Dataset
+- **Source**: GROW-Africa Database (Living Standards Measurement Study - LSMS survey data).
+- **Subset**: Filtered exclusively for **Tanzania** and **Maize** crops.
+- **Total valid records**: ~8,000+ (after data cleaning).
+- **Target Variable**: `Yield_ton_ha_` (Yield in tons per hectare).
+
+## ⚙️ Methodology & Progress
+1. **Data Cleaning**: 
+   - Removed missing yield values.
+   - Removed extreme outliers (filtered yields to be between 0.1 and 10 tons/hectare to prevent data entry errors from skewing the model).
+2. **Feature Engineering**:
+   - Extracted spatial features: `GPS_lat`, `GPS_lon`.
+   - Applied Label Encoding to regional categorical IDs: `L1_GID`, `L2_GID`, `L3_GID`.
+   - Applied a Log transformation to the target variable (`Yield_ton_ha_`) to handle agricultural data skewness.
+3. **Modeling**:
+   - **Baseline**: Linear Regression with basic features (Result: R² = -0.102).
+   - **Upgraded Model**: **Random Forest Regressor** using regional and spatial features.
+   - **Current Result**: **R² = 0.126** (Model is successfully learning spatial yield variations).
+
+## 📈 Feature Importance
+Based on the Random Forest model, spatial and regional features (`L1_GID`, `L2_GID`, `GPS_lat`, `GPS_lon`) were the strongest predictors of yield. This highlights the critical role of geography and regional climate in agricultural risk assessment.
+
+*(See chart in `reports/feature_importance.png`)*
+![Feature Importance](reports/feature_importance.png)
+
+## 🚀 Next Steps
+- [ ] Add climate data (rainfall/temperature proxies) to improve model accuracy.
+- [ ] Try XGBoost and hyperparameter tuning.
+- [ ] Build a simple FastAPI endpoint to serve the model predictions for a hypothetical loan application.
+
+## 🛠️ Repository Structure
+- `notebooks/`: Jupyter notebooks for EDA and model training.
+- `reports/`: Generated charts and final analysis.
+- `src/`: Python scripts (future API and data pipelines).
+- `data/`: Raw data (ignored in Git due to size).
