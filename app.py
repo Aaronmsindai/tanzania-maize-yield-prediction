@@ -7,23 +7,20 @@ import streamlit_authenticator as stauth
 import database
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.preprocessing import LabelEncoder
+import io
 
 # --- PAGE CONFIG ---
 st.set_page_config(page_title="AgriCredit Pro", page_icon="🏦", layout="wide")
 
-# --- AUTO-TRAIN MODEL (For Cloud) ---
+# --- AUTO-TRAIN MODEL ---
 @st.cache_resource
 def load_and_train_model():
     model_path = 'rf_credit_risk_model.pkl'
-    # If the model exists locally, load it
     if os.path.exists(model_path):
         return joblib.load(model_path)
     
-    # If not on cloud, train it using the sample data
     st.info("Training AI Model for the first time. Please wait...")
     df = pd.read_csv('sample_data.csv')
-    
-    # Preprocess the sample data (Matching your notebook logic)
     df = df.dropna(subset=['Yield_ton_ha_', 'ReportedArea_ha_', 'GPS_lat', 'GPS_lon', 'L1_GID', 'L2_GID', 'L3_GID'])
     df['High_Yield'] = (df['Yield_ton_ha_'] >= 1.0).astype(int)
     
@@ -41,11 +38,10 @@ def load_and_train_model():
 
 clf = load_and_train_model()
 
-# --- AUTHENTICATION SETUP ---
+# --- AUTHENTICATION ---
 names = ["Loan Officer", "Admin"]
 usernames = ["officer", "admin"]
 passwords = ["password123", "admin123"]
-
 credentials = {"usernames": {}}
 for un, name, pw in zip(usernames, names, passwords):
     credentials["usernames"][un] = {"name": name, "password": pw}
@@ -67,9 +63,10 @@ elif authentication_status:
 
     st.title("🏦 AgriCredit Pro: Intelligent Loan Assessor")
     
-    tab1, tab2 = st.tabs(["Assess New Loan", "View Loan History (Database)"])
+    # --- CREATE TABS ---
+    tab1, tab2, tab3 = st.tabs(["Manual Assessment", "Bulk Assessment (CSV)", "Database History"])
 
-    # --- TAB 1: NEW LOAN ASSESSMENT ---
+    # --- TAB 1: MANUAL ASSESSMENT ---
     with tab1:
         col1, col2, col3 = st.columns(3)
         
@@ -91,24 +88,13 @@ elif authentication_status:
             interest_rate = st.slider("Loan Interest Rate (%)", min_value=5, max_value=30, value=15)
 
         if st.button("Evaluate Loan Application", type="primary"):
-            # --- REAL AI PREDICTION ---
-            # We map the region to a dummy ID for the demo. 
-            # (In production, you would use the GADM dictionary to map region_name to the actual ID)
             dummy_region_id = 12 
-            
             input_data = pd.DataFrame({
-                'AgYearStart': [year],
-                'ReportedArea_ha_': [area_ha],
-                'GPS_lat': [lat],
-                'GPS_lon': [lon],
-                'L1_GID': [dummy_region_id],
-                'L2_GID': [dummy_region_id], 
-                'L3_GID': [dummy_region_id]
+                'AgYearStart': [year], 'ReportedArea_ha_': [area_ha], 'GPS_lat': [lat], 'GPS_lon': [lon],
+                'L1_GID': [dummy_region_id], 'L2_GID': [dummy_region_id], 'L3_GID': [dummy_region_id]
             })
             
-            # Get real probability from the ML model
             prob_high_yield = clf.predict_proba(input_data)[0][1]
-            
             prob_low_yield = 1 - prob_high_yield
             expected_profit = (prob_high_yield * (loan_amount * (interest_rate / 100))) - (prob_low_yield * loan_amount)
             
@@ -121,13 +107,76 @@ elif authentication_status:
                 decision = "REJECTED"
                 st.error(f"❌ **REJECT LOAN** - Expected Loss: {expected_profit:,.0f} TZS")
 
-            # Save to database
             database.save_application(region_name, area_ha, loan_amount, expected_revenue, interest_rate, prob_high_yield, decision)
             st.info("💾 Application saved to database.")
 
-    # --- TAB 2: DATABASE HISTORY ---
+    # --- TAB 2: BULK ASSESSMENT (CSV) ---
     with tab2:
-        st.subheader("Loan Application History")
+        st.subheader("📁 Bulk Loan Assessment")
+        st.markdown("""
+        Upload a CSV file with multiple farmers to assess them all at once. 
+        **Required columns in your CSV:** `Farm_Name`, `Region`, `Area_ha`, `GPS_lat`, `GPS_lon`, `Loan_Amount`, `Expected_Revenue`, `Interest_Rate`
+        """)
+        
+        uploaded_file = st.file_uploader("Upload Farmer Portfolio (CSV)", type=["csv"])
+        
+        if uploaded_file is not None:
+            # Read the CSV
+            df_bulk = pd.read_csv(uploaded_file)
+            st.write("Preview of uploaded data:", df_bulk.head())
+            
+            if st.button("Run Bulk AI Assessment"):
+                results = []
+                progress_bar = st.progress(0)
+                
+                for index, row in df_bulk.iterrows():
+                    # Extract features (fallback to defaults if missing)
+                    area = row.get('Area_ha', 1.5)
+                    lat = row.get('GPS_lat', -6.8)
+                    lon = row.get('GPS_lon', 39.2)
+                    loan = row.get('Loan_Amount', 500000)
+                    revenue = row.get('Expected_Revenue', 1200000)
+                    rate = row.get('Interest_Rate', 15)
+                    region = row.get('Region', 'Unknown')
+                    
+                    # Predict
+                    input_data = pd.DataFrame({
+                        'AgYearStart': [2023], 'ReportedArea_ha_': [area], 'GPS_lat': [lat], 'GPS_lon': [lon],
+                        'L1_GID': [12], 'L2_GID': [12], 'L3_GID': [12]
+                    })
+                    prob = clf.predict_proba(input_data)[0][1]
+                    
+                    # Calculate ROI
+                    exp_profit = (prob * (loan * (rate / 100))) - ((1 - prob) * loan)
+                    decision = "APPROVED" if exp_profit > 0 else "REJECTED"
+                    
+                    # Add to results
+                    row_dict = row.to_dict()
+                    row_dict['AI_Probability'] = round(prob, 3)
+                    row_dict['Expected_Profit_TZS'] = round(exp_profit, 0)
+                    row_dict['Decision'] = decision
+                    results.append(row_dict)
+                    
+                    # Update progress bar
+                    progress_bar.progress((index + 1) / len(df_bulk))
+                
+                # Convert results back to dataframe
+                df_results = pd.DataFrame(results)
+                st.success("✅ Bulk assessment complete!")
+                st.dataframe(df_results, use_container_width=True)
+                
+                # Create download button
+                csv_output = df_results.to_csv(index=False).encode('utf-8')
+                st.download_button(
+                    label="📥 Download Results (CSV)",
+                    data=csv_output,
+                    file_name='bulk_loan_assessment_results.csv',
+                    mime='text/csv',
+                )
+
+    # --- TAB 3: DATABASE HISTORY ---
+    with tab3:
+        st.subheader("Database History")
         df_history = database.get_all_applications()
         
         if len(df_history) > 0:
