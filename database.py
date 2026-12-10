@@ -5,9 +5,10 @@ import streamlit as st
 from datetime import datetime
 from sqlalchemy import create_engine, text
 
-# -----------------------------
-# DATABASE CONFIGURATION
-# -----------------------------
+
+# =====================================
+# 1. DATABASE CONNECTION
+# =====================================
 
 DATABASE_URL = st.secrets["DATABASE_URL"]
 
@@ -17,9 +18,43 @@ engine = create_engine(
 )
 
 
-# -----------------------------
-# INITIALIZE DATABASE
-# -----------------------------
+# =====================================
+# 2. DATABASE DIAGNOSTIC
+# =====================================
+
+def check_database():
+
+    with engine.connect() as conn:
+
+        result = conn.execute(text("""
+            SELECT
+                current_database(),
+                current_user,
+                current_schema(),
+                current_schemas(true),
+                EXISTS (
+                    SELECT 1
+                    FROM information_schema.schemata
+                    WHERE schema_name = 'public'
+                ),
+                to_regclass('public.loan_applications')
+        """))
+
+        row = result.fetchone()
+
+        return {
+            "database": row[0],
+            "user": row[1],
+            "schema": row[2],
+            "available_schemas": row[3],
+            "public_schema_exists": row[4],
+            "loan_applications_exists": row[5] is not None
+        }
+
+
+# =====================================
+# 3. INITIALIZE DATABASE
+# =====================================
 
 def init_db():
 
@@ -40,9 +75,9 @@ def init_db():
         """))
 
 
-# -----------------------------
-# SAVE APPLICATION
-# -----------------------------
+# =====================================
+# 4. SAVE LOAN APPLICATION
+# =====================================
 
 def save_application(
     region,
@@ -91,9 +126,9 @@ def save_application(
         })
 
 
-# -----------------------------
-# GET ALL APPLICATIONS
-# -----------------------------
+# =====================================
+# 5. GET ALL LOAN APPLICATIONS
+# =====================================
 
 def get_all_applications():
 
@@ -109,24 +144,3 @@ def get_all_applications():
         )
 
     return df
-
-
-# -----------------------------
-# DATABASE CONNECTION CHECK
-# -----------------------------
-
-def check_database():
-
-    with engine.connect() as conn:
-
-        return conn.execute(text("""
-            SELECT
-                current_database(),
-                current_schema(),
-                current_user,
-                to_regclass('public.loan_applications')
-        """)).fetchone()
-
-
-# Initialize database
-init_db()
