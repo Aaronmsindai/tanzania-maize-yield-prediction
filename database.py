@@ -1,20 +1,13 @@
 import os
 import pandas as pd
 from datetime import datetime
-from sqlalchemy import create_engine, text, event
+from sqlalchemy import create_engine, text
 
 # --- CONFIGURATION ---
+# Clean connection string, no extra options needed
 DATABASE_URL = "postgresql://postgres.zqwvgpvzvkglhmainarz:8502TumbusI@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres"
 
 engine = create_engine(DATABASE_URL)
-
-# --- FORCE search_path ON EVERY CONNECTION ---
-# This bypasses the Supabase pooler bug that ignores connection string options
-@event.listens_for(engine, "connect")
-def set_search_path(dbapi_connection, connection_record):
-    cursor = dbapi_connection.cursor()
-    cursor.execute("SET search_path TO public")
-    cursor.close()
 
 def init_db():
     with engine.connect() as conn:
