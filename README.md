@@ -41,14 +41,18 @@ I evaluated the model's feature importance to understand the key drivers of maiz
 
 ![Feature Importance with Rainfall](reports/feature_importance_rain.png)
 
-## 🌐 Interactive Web Application (Live)
+## 🌐 Interactive Web Application & ROI Calculator (Live)
 To make this model accessible to non-technical users (e.g., loan officers), I built an interactive web application using **Streamlit** and deployed it to the cloud. 
-- Features a **Region Dropdown Menu** populated with real Tanzanian region names (e.g., Mbeya, Arusha).
-- Users can input farm size, GPS coordinates, and the agricultural year to get a real-time credit risk prediction.
+
+**Key Features:**
+- **Region Dropdown:** Maps real Tanzanian region names (e.g., Geita, Mbeya) to the model's encoded IDs.
+- **Financial ROI Engine:** The app does not just predict yield; it calculates the **Expected Profit** for the bank. 
+  - *Formula:* `Expected Profit = (Probability of High Yield × Interest Earned) - (Probability of Low Yield × Loan Principal)`
+  - The app explicitly recommends **APPROVE LOAN** (green) or **REJECT LOAN** (red) based on financial risk.
+
+![Web App Demo](reports/web_app_demo.png)
 
 **👉 [Click here to try the Live App](https://tanzania-maize-yield-prediction-zr3pk7ugiqqsjuxmnzaz4f.streamlit.app/)**
-
-*(Add your screenshot here once you take it: `![Web App](reports/web_app_demo.png)`)*
 
 ## 💻 How to Run This Project Locally
 1. Clone this repository:
@@ -63,12 +67,13 @@ To make this model accessible to non-technical users (e.g., loan officers), I bu
 - [x] Deploy the Streamlit app to the cloud (Streamlit Community Cloud) for public access.
 - [x] Add climate data (rainfall proxies) to improve model accuracy.
 - [x] Map Region IDs to actual Tanzanian region names (e.g., Mbeya, Arusha) in the UI.
+- [x] Integrate a Financial ROI Calculator for automated loan approvals.
 - [ ] Try XGBoost and hyperparameter tuning for potentially higher accuracy.
 - [ ] Integrate real-time satellite data for live drought monitoring.
 
 ## 🛠️ Repository Structure
 - `notebooks/`: Jupyter notebooks for EDA and model training.
-- `reports/`: Generated charts and final analysis.
+- `reports/`: Generated charts, screenshots, and final analysis.
 - `src/`: Python scripts (future API and data pipelines).
 - `app.py`: Streamlit web application code.
 - `requirements.txt`: Dependencies required for cloud deployment.
