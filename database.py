@@ -4,12 +4,12 @@ from datetime import datetime
 from sqlalchemy import create_engine, text
 
 # --- CONFIGURATION ---
-DATABASE_URL = "postgresql://postgres.zqwvgpvzvkglhmainarz:8502TumbusI@aws-0-eu-central-1.pooler.supabase.com:5432/postgres"
+# PASTE THE EXACT SESSION POOLER STRING FROM SUPABASE BELOW
+DATABASE_URL = "postgresql://postgres.zqwvgpvzvkglhmainarz:[YOUR-DATABASE-PASSWORD]@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres"
 
 engine = create_engine(DATABASE_URL)
 
 def init_db():
-    # Create the table if it doesn't exist
     with engine.connect() as conn:
         conn.execute(text('''
             CREATE TABLE IF NOT EXISTS loan_applications (
@@ -45,5 +45,4 @@ def get_all_applications():
         df = pd.read_sql_query("SELECT * FROM loan_applications ORDER BY id DESC", conn)
     return df
 
-# Initialize the database table when this file is imported
 init_db()
