@@ -5,7 +5,7 @@ from sqlalchemy import create_engine, text
 
 # --- CONFIGURATION ---
 # Paste your Supabase URI here (replace [YOUR-DATABASE-PASSWORD])
-DATABASE_URL = "postgresql://postgres.[YOUR-PROJECT-REF]:[8502TumbusI]@aws-0-[YOUR-REGION].pooler.supabase.com:5432/postgres"
+DATABASE_URL = "postgresql://postgres.zqwvgpvzvkglhmainarz:8502TumbusI@aws-0-eu-central-1.pooler.supabase.com:5432/postgres"
 # For Streamlit Cloud, you should use st.secrets in production
 # But for this pilot, we will hardcode it.
 
