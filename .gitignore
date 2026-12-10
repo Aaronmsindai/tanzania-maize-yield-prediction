@@ -4,3 +4,9 @@ jupyter-env/
 *.csv
 data/
 *.pkl
+__pycache__/
+*.py[cod]
+*.db
+.ipynb_checkpoints/
+jupyter-env/
+.env
