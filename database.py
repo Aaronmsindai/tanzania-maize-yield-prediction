@@ -4,7 +4,7 @@ from datetime import datetime
 from sqlalchemy import create_engine, text
 
 # --- CONFIGURATION ---
-# Added ?options=-csearch_path%3Dpublic to force the public schema
+# The options parameter MUST have a dash: -csearch_path
 DATABASE_URL = "postgresql://postgres.zqwvgpvzvkglhmainarz:8502TumbusI@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres?options=-csearch_path%3Dpublic"
 
 engine = create_engine(DATABASE_URL)
