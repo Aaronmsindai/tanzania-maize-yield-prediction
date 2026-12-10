@@ -5,4 +5,5 @@ joblib
 openpyxl
 streamlit-authenticator
 sqlalchemy
+psycopg2-binary
 xgboost
