@@ -1,9 +1,9 @@
-pandas
-scikit-learn
 streamlit
+pandas
+numpy
+scikit-learn
 joblib
-openpyxl
-streamlit-authenticator
-sqlalchemy==2.0.49
+sqlalchemy
 psycopg2-binary
-xgboost
+streamlit-authenticator
+plotly
