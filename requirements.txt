@@ -3,3 +3,5 @@ scikit-learn
 streamlit
 joblib
 openpyxl
+streamlit-authenticator
+sqlalchemy
