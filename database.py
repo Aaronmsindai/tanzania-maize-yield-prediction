@@ -1,18 +1,31 @@
-import os
+
 import pandas as pd
+import streamlit as st
+
 from datetime import datetime
 from sqlalchemy import create_engine, text
 
-# --- CONFIGURATION ---
-# Using the IPv4-compatible Session Pooler with SSL
-DATABASE_URL = "postgresql://postgres.zqwvgpvzvkglhmainarz:8502TumbusI@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require"
+# -----------------------------
+# DATABASE CONFIGURATION
+# -----------------------------
 
-# Create engine with a timeout so it doesn't hang forever
-engine = create_engine(DATABASE_URL, connect_args={"connect_timeout": 10})
+DATABASE_URL = st.secrets["DATABASE_URL"]
+
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True
+)
+
+
+# -----------------------------
+# INITIALIZE DATABASE
+# -----------------------------
 
 def init_db():
-    with engine.connect() as conn:
-        conn.execute(text('''
+
+    with engine.begin() as conn:
+
+        conn.execute(text("""
             CREATE TABLE IF NOT EXISTS public.loan_applications (
                 id SERIAL PRIMARY KEY,
                 date TEXT,
@@ -24,27 +37,96 @@ def init_db():
                 prob_high_yield FLOAT,
                 decision TEXT
             )
-        '''))
-        conn.commit()
+        """))
 
-def save_application(region, area_ha, loan_amount, expected_revenue, interest_rate, prob_high_yield, decision):
+
+# -----------------------------
+# SAVE APPLICATION
+# -----------------------------
+
+def save_application(
+    region,
+    area_ha,
+    loan_amount,
+    expected_revenue,
+    interest_rate,
+    prob_high_yield,
+    decision
+):
+
     date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with engine.connect() as conn:
-        conn.execute(text('''
-            INSERT INTO public.loan_applications (date, region, area_ha, loan_amount, expected_revenue, interest_rate, prob_high_yield, decision)
-            VALUES (:date, :region, :area_ha, :loan_amount, :expected_revenue, :interest_rate, :prob_high_yield, :decision)
-        '''), {
-            "date": date, "region": region, "area_ha": area_ha,
-            "loan_amount": loan_amount, "expected_revenue": expected_revenue,
-            "interest_rate": interest_rate, "prob_high_yield": prob_high_yield,
+
+    with engine.begin() as conn:
+
+        conn.execute(text("""
+            INSERT INTO public.loan_applications (
+                date,
+                region,
+                area_ha,
+                loan_amount,
+                expected_revenue,
+                interest_rate,
+                prob_high_yield,
+                decision
+            )
+            VALUES (
+                :date,
+                :region,
+                :area_ha,
+                :loan_amount,
+                :expected_revenue,
+                :interest_rate,
+                :prob_high_yield,
+                :decision
+            )
+        """), {
+            "date": date,
+            "region": region,
+            "area_ha": area_ha,
+            "loan_amount": loan_amount,
+            "expected_revenue": expected_revenue,
+            "interest_rate": interest_rate,
+            "prob_high_yield": prob_high_yield,
             "decision": decision
         })
-        conn.commit()
+
+
+# -----------------------------
+# GET ALL APPLICATIONS
+# -----------------------------
 
 def get_all_applications():
+
     with engine.connect() as conn:
-        df = pd.read_sql_query("SELECT * FROM public.loan_applications ORDER BY id DESC", conn)
+
+        df = pd.read_sql_query(
+            text("""
+                SELECT *
+                FROM public.loan_applications
+                ORDER BY id DESC
+            """),
+            conn
+        )
+
     return df
 
-# Initialize the database table when this file is imported
+
+# -----------------------------
+# DATABASE CONNECTION CHECK
+# -----------------------------
+
+def check_database():
+
+    with engine.connect() as conn:
+
+        return conn.execute(text("""
+            SELECT
+                current_database(),
+                current_schema(),
+                current_user,
+                to_regclass('public.loan_applications')
+        """)).fetchone()
+
+
+# Initialize database
 init_db()
