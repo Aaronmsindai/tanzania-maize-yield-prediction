@@ -4,10 +4,14 @@ from datetime import datetime
 from sqlalchemy import create_engine, text
 
 # --- CONFIGURATION ---
-# Clean connection string, no extra options needed
-DATABASE_URL = "postgresql://postgres.zqwvgpvzvkglhmainarz:8502TumbusI@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres"
+# I have inserted your actual password (8502TumbusI) into the string
+DATABASE_URL = "postgresql://postgres.zqwvgpvzvkglhmainarz:8502TumbusI@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require"
 
-engine = create_engine(DATABASE_URL)
+# Force the search_path to public on every connection
+engine = create_engine(
+    DATABASE_URL,
+    connect_args={"options": "-c search_path=public"}
+)
 
 def init_db():
     with engine.connect() as conn:
