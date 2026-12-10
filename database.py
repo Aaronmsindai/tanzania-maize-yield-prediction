@@ -1,7 +1,5 @@
-
 import pandas as pd
 import streamlit as st
-import numpy as np
 
 from datetime import datetime
 from sqlalchemy import create_engine, text
@@ -24,9 +22,7 @@ engine = create_engine(
 # =====================================
 
 def check_database():
-
     with engine.connect() as conn:
-
         result = conn.execute(text("""
             SELECT
                 current_database(),
@@ -58,9 +54,7 @@ def check_database():
 # =====================================
 
 def init_db():
-
     with engine.begin() as conn:
-
         conn.execute(text("""
             CREATE TABLE IF NOT EXISTS public.loan_applications (
                 id SERIAL PRIMARY KEY,
@@ -89,10 +83,9 @@ def save_application(
     prob_high_yield,
     decision
 ):
-
     date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    # Convert NumPy data types to native Python types
+    # Convert NumPy scalar values to native Python types
     params = {
         "date": date,
         "region": str(region),
@@ -101,50 +94,3 @@ def save_application(
         "expected_revenue": float(expected_revenue),
         "interest_rate": float(interest_rate),
         "prob_high_yield": float(prob_high_yield),
-        "decision": str(decision)
-    }
-
-    with engine.begin() as conn:
-
-        conn.execute(text("""
-            INSERT INTO public.loan_applications (
-                date,
-                region,
-                area_ha,
-                loan_amount,
-                expected_revenue,
-                interest_rate,
-                prob_high_yield,
-                decision
-            )
-            VALUES (
-                :date,
-                :region,
-                :area_ha,
-                :loan_amount,
-                :expected_revenue,
-                :interest_rate,
-                :prob_high_yield,
-                :decision
-            )
-        """), params)
-
-
-# =====================================
-# 5. GET ALL LOAN APPLICATIONS
-# =====================================
-
-def get_all_applications():
-
-    with engine.connect() as conn:
-
-        df = pd.read_sql_query(
-            text("""
-                SELECT *
-                FROM public.loan_applications
-                ORDER BY id DESC
-            """),
-            conn
-        )
-
-    return df
