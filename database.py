@@ -1,43 +1,53 @@
-import sqlite3
+import os
+import pandas as pd
 from datetime import datetime
+from sqlalchemy import create_engine, text
+
+# --- CONFIGURATION ---
+# Paste your Supabase URI here (replace [YOUR-DATABASE-PASSWORD])
+DATABASE_URL = "postgresql://postgres:[YOUR-DATABASE-PASSWORD]@db.zqwvgpvzvkglhmainarz.supabase.co:5432/postgres"
+
+# For Streamlit Cloud, you should use st.secrets in production
+# But for this pilot, we will hardcode it.
+
+engine = create_engine(DATABASE_URL)
 
 def init_db():
-    conn = sqlite3.connect('agri_credit.db')
-    c = conn.cursor()
-    # Create table for loan applications
-    c.execute('''
-        CREATE TABLE IF NOT EXISTS loan_applications (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            date TEXT,
-            region TEXT,
-            area_ha REAL,
-            loan_amount REAL,
-            expected_revenue REAL,
-            interest_rate REAL,
-            prob_high_yield REAL,
-            decision TEXT
-        )
-    ''')
-    conn.commit()
-    conn.close()
+    # Create the table if it doesn't exist
+    with engine.connect() as conn:
+        conn.execute(text('''
+            CREATE TABLE IF NOT EXISTS loan_applications (
+                id SERIAL PRIMARY KEY,
+                date TEXT,
+                region TEXT,
+                area_ha FLOAT,
+                loan_amount FLOAT,
+                expected_revenue FLOAT,
+                interest_rate FLOAT,
+                prob_high_yield FLOAT,
+                decision TEXT
+            )
+        '''))
+        conn.commit()
 
 def save_application(region, area_ha, loan_amount, expected_revenue, interest_rate, prob_high_yield, decision):
-    conn = sqlite3.connect('agri_credit.db')
-    c = conn.cursor()
     date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    c.execute('''
-        INSERT INTO loan_applications (date, region, area_ha, loan_amount, expected_revenue, interest_rate, prob_high_yield, decision)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ''', (date, region, area_ha, loan_amount, expected_revenue, interest_rate, prob_high_yield, decision))
-    conn.commit()
-    conn.close()
+    with engine.connect() as conn:
+        conn.execute(text('''
+            INSERT INTO loan_applications (date, region, area_ha, loan_amount, expected_revenue, interest_rate, prob_high_yield, decision)
+            VALUES (:date, :region, :area_ha, :loan_amount, :expected_revenue, :interest_rate, :prob_high_yield, :decision)
+        '''), {
+            "date": date, "region": region, "area_ha": area_ha,
+            "loan_amount": loan_amount, "expected_revenue": expected_revenue,
+            "interest_rate": interest_rate, "prob_high_yield": prob_high_yield,
+            "decision": decision
+        })
+        conn.commit()
 
 def get_all_applications():
-    import pandas as pd
-    conn = sqlite3.connect('agri_credit.db')
-    df = pd.read_sql_query("SELECT * FROM loan_applications", conn)
-    conn.close()
+    with engine.connect() as conn:
+        df = pd.read_sql_query("SELECT * FROM loan_applications ORDER BY id DESC", conn)
     return df
 
-# Initialize the database when this file is run
+# Initialize the database table when this file is imported
 init_db()
