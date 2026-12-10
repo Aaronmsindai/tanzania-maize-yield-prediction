@@ -4,10 +4,11 @@ from datetime import datetime
 from sqlalchemy import create_engine, text
 
 # --- CONFIGURATION ---
-# Direct connection with YOUR REAL PASSWORD inserted
-DATABASE_URL = "postgresql://postgres:8502TumbusI@db.zqwvgpvzvkglhmainarz.supabase.co:5432/postgres?sslmode=require"
+# Using the IPv4-compatible Session Pooler with SSL
+DATABASE_URL = "postgresql://postgres.zqwvgpvzvkglhmainarz:8502TumbusI@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require"
 
-engine = create_engine(DATABASE_URL)
+# Create engine with a timeout so it doesn't hang forever
+engine = create_engine(DATABASE_URL, connect_args={"connect_timeout": 10})
 
 def init_db():
     with engine.connect() as conn:
@@ -45,4 +46,5 @@ def get_all_applications():
         df = pd.read_sql_query("SELECT * FROM public.loan_applications ORDER BY id DESC", conn)
     return df
 
+# Initialize the database table when this file is imported
 init_db()
