@@ -1,6 +1,7 @@
 
 import pandas as pd
 import streamlit as st
+import numpy as np
 
 from datetime import datetime
 from sqlalchemy import create_engine, text
@@ -91,6 +92,18 @@ def save_application(
 
     date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+    # Convert NumPy data types to native Python types
+    params = {
+        "date": date,
+        "region": str(region),
+        "area_ha": float(area_ha),
+        "loan_amount": float(loan_amount),
+        "expected_revenue": float(expected_revenue),
+        "interest_rate": float(interest_rate),
+        "prob_high_yield": float(prob_high_yield),
+        "decision": str(decision)
+    }
+
     with engine.begin() as conn:
 
         conn.execute(text("""
@@ -114,16 +127,7 @@ def save_application(
                 :prob_high_yield,
                 :decision
             )
-        """), {
-            "date": date,
-            "region": region,
-            "area_ha": area_ha,
-            "loan_amount": loan_amount,
-            "expected_revenue": expected_revenue,
-            "interest_rate": interest_rate,
-            "prob_high_yield": prob_high_yield,
-            "decision": decision
-        })
+        """), params)
 
 
 # =====================================
