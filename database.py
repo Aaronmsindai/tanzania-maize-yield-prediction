@@ -4,8 +4,8 @@ from datetime import datetime
 from sqlalchemy import create_engine, text
 
 # --- CONFIGURATION ---
-# PASTE THE EXACT SESSION POOLER STRING FROM SUPABASE BELOW
-DATABASE_URL = "postgresql://postgres.zqwvgpvzvkglhmainarz:[YOUR-DATABASE-PASSWORD]@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres"
+# Using the exact string you provided, with your password inserted
+DATABASE_URL = "postgresql://postgres.zqwvgpvzvkglhmainarz:8502TumbusI@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres"
 
 engine = create_engine(DATABASE_URL)
 
