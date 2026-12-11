@@ -6,4 +6,4 @@ scikit-learn
 plotly
 streamlit-authenticator
 sqlalchemy
-psycopg2-binary
+psycopg[binary]
