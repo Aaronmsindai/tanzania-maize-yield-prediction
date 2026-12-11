@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 import streamlit_authenticator as stauth
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.preprocessing import LabelEncoder
+from sklearn.preprocessing import OrdinalEncoder
 
 import database
 
@@ -23,7 +23,9 @@ st.set_page_config(
 # -------------------------------------------------------------------
 # MODEL TRAINING / LOADING
 # -------------------------------------------------------------------
-MODEL_PATH = "rf_credit_risk_model.pkl"
+# Versioned filename: this prevents an older model file from being loaded
+# after changing the model preprocessing.
+MODEL_PATH = "rf_credit_risk_model_v2.pkl"
 DATA_PATH = "sample_data.csv"
 
 FEATURES = [
@@ -35,6 +37,8 @@ FEATURES = [
     "L2_GID",
     "L3_GID",
 ]
+
+GEO_COLUMNS = ["L1_GID", "L2_GID", "L3_GID"]
 
 REQUIRED_DATA_COLUMNS = [
     "Yield_ton_ha_",
@@ -48,20 +52,34 @@ REQUIRED_DATA_COLUMNS = [
 ]
 
 
-@st.cache_resource
+@st.cache_resource(show_spinner=False)
 def load_and_train_model():
-    """Load the saved model or train a new model from sample_data.csv."""
+    """
+    Load the saved model bundle or train one from sample_data.csv.
+
+    The bundle stores both the Random Forest and the geographic encoder,
+    so prediction-time preprocessing matches training-time preprocessing.
+    """
     if os.path.exists(MODEL_PATH):
-        return joblib.load(MODEL_PATH)
+        saved = joblib.load(MODEL_PATH)
+        if (
+            isinstance(saved, dict)
+            and "model" in saved
+            and "geo_encoder" in saved
+            and "features" in saved
+        ):
+            return saved
+        # Ignore old/incompatible model formats and retrain below.
 
     if not os.path.exists(DATA_PATH):
         raise FileNotFoundError(
             f"Training data file '{DATA_PATH}' was not found. "
-            "Add sample_data.csv to the project repository."
+            "Upload sample_data.csv to the same GitHub repository folder "
+            "as app.py."
         )
 
-    st.info("Training the AI model for the first time. Please wait...")
-    df = pd.read_csv(DATA_PATH)
+    # Read the CSV once. low_memory=False avoids mixed-type inference issues.
+    df = pd.read_csv(DATA_PATH, low_memory=False)
 
     missing_columns = [
         column for column in REQUIRED_DATA_COLUMNS
@@ -69,48 +87,100 @@ def load_and_train_model():
     ]
     if missing_columns:
         raise ValueError(
-            "The training CSV is missing these required columns: "
+            "sample_data.csv is missing required columns: "
             + ", ".join(missing_columns)
         )
+
+    # Ensure model inputs and target are numeric where required.
+    numeric_columns = [
+        "Yield_ton_ha_",
+        "AgYearStart",
+        "ReportedArea_ha_",
+        "GPS_lat",
+        "GPS_lon",
+    ]
+    for column in numeric_columns:
+        df[column] = pd.to_numeric(df[column], errors="coerce")
+
+    # Treat empty geography values as missing, then remove unusable rows.
+    for column in GEO_COLUMNS:
+        df[column] = df[column].astype("string").str.strip()
+        df[column] = df[column].replace("", pd.NA)
 
     df = df.dropna(subset=REQUIRED_DATA_COLUMNS).copy()
 
     if df.empty:
         raise ValueError(
-            "No usable training rows remain after removing missing values."
+            "No usable training rows remain after removing missing or "
+            "invalid values. Check the required columns in sample_data.csv."
         )
 
-    df["High_Yield"] = (df["Yield_ton_ha_"] >= 1.0).astype(int)
+    # The target is high yield (1) versus low yield (0).
+    df["High_Yield"] = (df["Yield_ton_ha_"] >= 1.0).astype("int8")
 
-    # Encode each administrative geography column.
-    for column in ["L1_GID", "L2_GID", "L3_GID"]:
-        encoder = LabelEncoder()
-        df[column] = encoder.fit_transform(df[column].astype(str))
-
-    X = df[FEATURES]
-    y = df["High_Yield"]
-
-    if y.nunique() < 2:
+    if df["High_Yield"].nunique() < 2:
         raise ValueError(
             "The training data must contain both high-yield and low-yield "
-            "examples so the model can learn to distinguish them."
+            "examples. The current CSV contains only one target class."
         )
 
+    X = df[FEATURES].copy()
+    y = df["High_Yield"]
+
+    # Fit and save the same encoder used later for manual and bulk predictions.
+    geo_encoder = OrdinalEncoder(
+        handle_unknown="use_encoded_value",
+        unknown_value=-1,
+    )
+    X[GEO_COLUMNS] = geo_encoder.fit_transform(
+        X[GEO_COLUMNS].astype(str)
+    )
+
+    # Parallel training uses the available CPU cores on Streamlit Cloud.
     model = RandomForestClassifier(
-        n_estimators=100,
-        max_depth=10,
+        n_estimators=60,
+        max_depth=12,
+        min_samples_leaf=2,
         random_state=42,
         class_weight="balanced",
+        n_jobs=-1,
     )
     model.fit(X, y)
 
-    joblib.dump(model, MODEL_PATH)
-    return model
+    model_bundle = {
+        "model": model,
+        "geo_encoder": geo_encoder,
+        "features": FEATURES,
+    }
+
+    # Write atomically so an interrupted deployment does not leave a
+    # partially written model file.
+    temporary_model_path = MODEL_PATH + ".tmp"
+    joblib.dump(model_bundle, temporary_model_path)
+    os.replace(temporary_model_path, MODEL_PATH)
+
+    return model_bundle
 
 
-def predict_high_yield(model, input_data):
+def prepare_prediction_features(model_bundle, input_data):
+    """Apply exactly the same feature ordering and geographic encoding."""
+    prediction_data = input_data[FEATURES].copy()
+
+    for column in GEO_COLUMNS:
+        prediction_data[column] = prediction_data[column].astype(str)
+
+    prediction_data[GEO_COLUMNS] = model_bundle["geo_encoder"].transform(
+        prediction_data[GEO_COLUMNS]
+    )
+
+    return prediction_data
+
+
+def predict_high_yield(model_bundle, input_data):
     """Return the model probability for the High_Yield class."""
-    probabilities = model.predict_proba(input_data)[0]
+    prediction_data = prepare_prediction_features(model_bundle, input_data)
+    model = model_bundle["model"]
+    probabilities = model.predict_proba(prediction_data)[0]
     class_labels = list(model.classes_)
 
     if 1 not in class_labels:
@@ -120,10 +190,20 @@ def predict_high_yield(model, input_data):
 
 
 try:
-    clf = load_and_train_model()
+    with st.spinner(
+        "Preparing the AI model. The first run may take a few minutes..."
+    ):
+        clf = load_and_train_model()
+
+    st.success("AI model loaded and ready.")
+
 except Exception as exc:
     st.error("The machine-learning model could not be loaded or trained.")
     st.exception(exc)
+    st.info(
+        "Check that sample_data.csv exists beside app.py and contains all "
+        "required columns. If training is still slow, check the CSV file size."
+    )
     st.stop()
 
 
@@ -146,7 +226,7 @@ for username, name, password in zip(usernames, names, passwords):
 authenticator = stauth.Authenticate(
     credentials,
     "agri_credit_cookie",
-    "abcdef",
+    st.secrets.get("COOKIE_KEY", "replace-this-cookie-key-with-a-long-random-secret-32-chars-minimum"),
     cookie_expiry_days=30,
 )
 
@@ -315,7 +395,7 @@ elif authentication_status:
             try:
                 df_bulk = pd.read_csv(uploaded_file)
                 st.write("Preview of uploaded data:")
-                st.dataframe(df_bulk.head(), use_container_width=True)
+                st.dataframe(df_bulk.head(), width="stretch")
 
                 if df_bulk.empty:
                     st.warning("The uploaded CSV contains no rows.")
@@ -382,7 +462,7 @@ elif authentication_status:
                     st.success("✅ Bulk assessment complete!")
                     st.dataframe(
                         df_results,
-                        use_container_width=True,
+                        width="stretch",
                     )
 
                     csv_output = df_results.to_csv(
@@ -412,7 +492,7 @@ elif authentication_status:
             if df_history is not None and not df_history.empty:
                 st.dataframe(
                     df_history,
-                    use_container_width=True,
+                    width="stretch",
                 )
 
                 history_csv = df_history.to_csv(
