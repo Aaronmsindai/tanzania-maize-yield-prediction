@@ -1,4 +1,5 @@
 import os
+from io import BytesIO
 
 import joblib
 import pandas as pd
@@ -247,11 +248,12 @@ elif authentication_status:
 
     st.title("🏦 AgriCredit Pro: Intelligent Loan Assessor")
 
-    tab1, tab2, tab3 = st.tabs(
+    tab1, tab2, tab3, tab4 = st.tabs(
         [
             "Manual Assessment",
             "Bulk Assessment (CSV)",
             "Database History",
+            "Credit Officer Dashboard",
         ]
     )
 
@@ -546,3 +548,332 @@ elif authentication_status:
         except Exception as exc:
             st.error("Could not retrieve database history.")
             st.exception(exc)
+
+
+    # ----------------------------------------------------------------
+    # TAB 4: CREDIT OFFICER DASHBOARD
+    # ----------------------------------------------------------------
+    with tab4:
+        st.subheader("📊 Credit Officer Dashboard")
+        st.caption(
+            "Portfolio indicators are calculated from saved applications. "
+            "They are management summaries, not validated credit-risk predictions."
+        )
+
+        try:
+            dashboard_df = database.get_all_applications()
+
+            if dashboard_df is None or dashboard_df.empty:
+                st.info(
+                    "There are no saved applications yet. Complete a manual "
+                    "assessment first, then return here to view the portfolio."
+                )
+            else:
+                df_dash = dashboard_df.copy()
+
+                # Normalize values for safe filtering and aggregation.
+                for col in [
+                    "loan_amount", "expected_revenue", "total_expenses",
+                    "net_farm_income", "estimated_repayment",
+                    "repayment_coverage", "prob_high_yield", "area_ha",
+                ]:
+                    if col in df_dash.columns:
+                        df_dash[col] = pd.to_numeric(
+                            df_dash[col], errors="coerce"
+                        )
+
+                df_dash["decision"] = (
+                    df_dash["decision"].fillna("UNKNOWN").astype(str).str.upper()
+                )
+                df_dash["region"] = (
+                    df_dash["region"].fillna("Unknown").astype(str)
+                )
+
+                # Filters apply to every metric, chart, table, and export below.
+                filter_col1, filter_col2 = st.columns(2)
+                with filter_col1:
+                    region_options = ["All regions"] + sorted(
+                        df_dash["region"].dropna().unique().tolist()
+                    )
+                    selected_region = st.selectbox(
+                        "Filter by region",
+                        region_options,
+                        key="dashboard_region_filter",
+                    )
+                with filter_col2:
+                    decision_options = ["All decisions"] + sorted(
+                        df_dash["decision"].dropna().unique().tolist()
+                    )
+                    selected_decision = st.selectbox(
+                        "Filter by decision",
+                        decision_options,
+                        key="dashboard_decision_filter",
+                    )
+
+                filtered = df_dash.copy()
+                if selected_region != "All regions":
+                    filtered = filtered[
+                        filtered["region"] == selected_region
+                    ]
+                if selected_decision != "All decisions":
+                    filtered = filtered[
+                        filtered["decision"] == selected_decision
+                    ]
+
+                total_apps = len(filtered)
+                total_requested = filtered["loan_amount"].fillna(0).sum()
+                average_loan = (
+                    filtered["loan_amount"].mean()
+                    if total_apps else 0
+                )
+                review_count = int(
+                    filtered["decision"].isin(
+                        ["REVIEW", "REQUIRES_MANUAL_FINANCIAL_REVIEW"]
+                    ).sum()
+                )
+                approved_count = int(
+                    filtered["decision"].isin(
+                        ["APPROVED", "PRELIMINARY PASS"]
+                    ).sum()
+                )
+                rejected_count = int(
+                    (filtered["decision"] == "REJECTED").sum()
+                )
+
+                st.markdown("#### Portfolio overview")
+                k1, k2, k3, k4 = st.columns(4)
+                k1.metric("Applications", f"{total_apps:,}")
+                k2.metric("Loan amount requested", f"TZS {total_requested:,.0f}")
+                k3.metric("Average loan", f"TZS {average_loan:,.0f}")
+                k4.metric("Needs review", f"{review_count:,}")
+
+                k5, k6, k7 = st.columns(3)
+                k5.metric("Preliminary approvals", f"{approved_count:,}")
+                k6.metric("Rejected", f"{rejected_count:,}")
+                k7.metric(
+                    "Average repayment coverage",
+                    (
+                        f"{filtered['repayment_coverage'].dropna().mean():.2f}x"
+                        if filtered["repayment_coverage"].notna().any()
+                        else "N/A"
+                    ),
+                )
+
+                st.divider()
+                chart_col1, chart_col2 = st.columns(2)
+
+                with chart_col1:
+                    st.markdown("#### Applications by decision")
+                    decision_counts = (
+                        filtered["decision"].value_counts()
+                        .rename_axis("Decision")
+                        .reset_index(name="Applications")
+                    )
+                    if not decision_counts.empty:
+                        st.bar_chart(
+                            decision_counts.set_index("Decision"),
+                            y="Applications",
+                        )
+                    else:
+                        st.info("No decision data for these filters.")
+
+                with chart_col2:
+                    st.markdown("#### Applications by region")
+                    region_counts = (
+                        filtered["region"].value_counts()
+                        .rename_axis("Region")
+                        .reset_index(name="Applications")
+                    )
+                    if not region_counts.empty:
+                        st.bar_chart(
+                            region_counts.set_index("Region"),
+                            y="Applications",
+                        )
+                    else:
+                        st.info("No regional data for these filters.")
+
+                st.markdown("#### Repayment coverage distribution")
+                coverage_data = filtered[
+                    ["repayment_coverage"]
+                ].dropna()
+                if not coverage_data.empty:
+                    st.caption(
+                        "Coverage below 1.00x means recorded net farm income "
+                        "is below the estimated repayment. Coverage is only "
+                        "meaningful when both values use the same time period."
+                    )
+                    st.bar_chart(coverage_data.reset_index(drop=True))
+                else:
+                    st.info(
+                        "Repayment coverage is not available for the selected records."
+                    )
+
+                st.divider()
+                st.markdown("#### Application portfolio")
+                searchable = filtered.copy()
+                search_text = st.text_input(
+                    "Search by region, decision, or application ID",
+                    key="dashboard_search",
+                )
+                if search_text.strip():
+                    term = search_text.strip().lower()
+                    mask = (
+                        searchable.astype(str)
+                        .apply(lambda col: col.str.lower().str.contains(term, na=False))
+                        .any(axis=1)
+                    )
+                    searchable = searchable[mask]
+
+                st.dataframe(searchable, width="stretch", hide_index=True)
+
+                # Prepare Excel workbook in memory.
+                excel_buffer = BytesIO()
+                try:
+                    with pd.ExcelWriter(
+                        excel_buffer, engine="openpyxl"
+                    ) as writer:
+                        filtered.to_excel(
+                            writer, sheet_name="Applications", index=False
+                        )
+                        summary = pd.DataFrame(
+                            {
+                                "Metric": [
+                                    "Applications",
+                                    "Loan amount requested (TZS)",
+                                    "Average loan (TZS)",
+                                    "Preliminary approvals",
+                                    "Needs review",
+                                    "Rejected",
+                                    "Average repayment coverage (x)",
+                                ],
+                                "Value": [
+                                    total_apps,
+                                    total_requested,
+                                    average_loan,
+                                    approved_count,
+                                    review_count,
+                                    rejected_count,
+                                    (
+                                        filtered["repayment_coverage"].dropna().mean()
+                                        if filtered["repayment_coverage"].notna().any()
+                                        else None
+                                    ),
+                                ],
+                            }
+                        )
+                        summary.to_excel(
+                            writer, sheet_name="Summary", index=False
+                        )
+                    st.download_button(
+                        "📥 Download filtered portfolio (Excel)",
+                        data=excel_buffer.getvalue(),
+                        file_name="agricredit_portfolio_report.xlsx",
+                        mime=(
+                            "application/vnd.openxmlformats-officedocument."
+                            "spreadsheetml.sheet"
+                        ),
+                        key="dashboard_excel_download",
+                    )
+                except ImportError:
+                    st.warning(
+                        "Excel export needs openpyxl. Add `openpyxl` to requirements.txt "
+                        "and redeploy."
+                    )
+
+                # Build a compact PDF summary using ReportLab.
+                try:
+                    from reportlab.lib import colors
+                    from reportlab.lib.pagesizes import A4, landscape
+                    from reportlab.lib.styles import getSampleStyleSheet
+                    from reportlab.platypus import (
+                        SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+                    )
+
+                    pdf_buffer = BytesIO()
+                    pdf_doc = SimpleDocTemplate(
+                        pdf_buffer,
+                        pagesize=landscape(A4),
+                        rightMargin=28,
+                        leftMargin=28,
+                        topMargin=28,
+                        bottomMargin=28,
+                    )
+                    styles = getSampleStyleSheet()
+                    story = [
+                        Paragraph("AgriCredit Pro — Portfolio Report", styles["Title"]),
+                        Spacer(1, 12),
+                        Paragraph(
+                            f"Applications included: {total_apps:,}",
+                            styles["Normal"],
+                        ),
+                        Spacer(1, 10),
+                    ]
+                    pdf_rows = [[
+                        "ID", "Date", "Region", "Loan (TZS)",
+                        "Net income (TZS)", "Repayment (TZS)",
+                        "Coverage", "Decision"
+                    ]]
+                    for _, record in filtered.head(500).iterrows():
+                        coverage = record.get("repayment_coverage")
+                        pdf_rows.append([
+                            str(record.get("id", "")),
+                            str(record.get("date", ""))[:19],
+                            str(record.get("region", ""))[:18],
+                            f"{record.get('loan_amount', 0) or 0:,.0f}",
+                            f"{record.get('net_farm_income', 0) or 0:,.0f}",
+                            f"{record.get('estimated_repayment', 0) or 0:,.0f}",
+                            f"{coverage:.2f}x" if pd.notna(coverage) else "N/A",
+                            str(record.get("decision", ""))[:24],
+                        ])
+                    pdf_table = Table(
+                        pdf_rows,
+                        repeatRows=1,
+                        colWidths=[35, 85, 75, 85, 95, 95, 55, 125],
+                    )
+                    pdf_table.setStyle(TableStyle([
+                        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#263746")),
+                        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                        ("GRID", (0, 0), (-1, -1), 0.35, colors.grey),
+                        ("FONTSIZE", (0, 0), (-1, -1), 7),
+                        ("ROWBACKGROUNDS", (0, 1), (-1, -1),
+                         [colors.white, colors.HexColor("#EEF2F5")]),
+                        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                        ("TOPPADDING", (0, 0), (-1, -1), 5),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                    ]))
+                    story.append(pdf_table)
+                    if len(filtered) > 500:
+                        story.extend([
+                            Spacer(1, 8),
+                            Paragraph(
+                                "PDF table limited to the first 500 filtered records. "
+                                "Use Excel for the complete filtered portfolio.",
+                                styles["Italic"],
+                            ),
+                        ])
+                    story.extend([
+                        Spacer(1, 12),
+                        Paragraph(
+                            "Note: Decisions shown are preliminary rule-based "
+                            "affordability outcomes, not validated credit-risk predictions.",
+                            styles["Italic"],
+                        ),
+                    ])
+                    pdf_doc.build(story)
+                    st.download_button(
+                        "📄 Download filtered portfolio (PDF)",
+                        data=pdf_buffer.getvalue(),
+                        file_name="agricredit_portfolio_report.pdf",
+                        mime="application/pdf",
+                        key="dashboard_pdf_download",
+                    )
+                except ImportError:
+                    st.warning(
+                        "PDF export needs reportlab. Add `reportlab` to requirements.txt "
+                        "and redeploy."
+                    )
+
+        except Exception as exc:
+            st.error("Could not load the credit officer dashboard.")
+            st.exception(exc)
+
