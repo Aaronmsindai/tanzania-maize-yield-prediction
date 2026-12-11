@@ -310,7 +310,7 @@ with tabs[0]:
                 "seeds_cost":seed_cost,
                 "fertilizer_cost": fertilizer_cost,
                 "pesticide_cost": pesticide_cost,
-                "labor_cost": labor_cost,
+                "labour_cost": labour_cost,
                 "transport_cost": transport_cost,
                 "other_cost": other_cost,
                 "total_expenses": total_expenses,
