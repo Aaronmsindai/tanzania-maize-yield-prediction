@@ -723,8 +723,15 @@ with tabs[6]:
                         step=1000.0,
                     )
                     payment_date = st.date_input("Payment date", value=date.today())
-                    payment_reference = st.text_input("Payment reference (optional)")
-                    payment_notes = st.text_area("Notes (optional)")
+                    payment_method = st.selectbox(
+                        "Payment method",
+                        ["Cash", "Mobile money", "Bank transfer", "Cheque", "Other"],
+                    )
+                    payment_reference = st.text_input(
+                        "Transaction reference (optional)",
+                        help="Enter the mobile-money transaction ID, bank reference, or receipt number.",
+                    )
+                    payment_notes = st.text_area("Payment notes (optional)")
                     record_payment_button = st.form_submit_button("Record payment", use_container_width=True)
 
                 if record_payment_button:
@@ -733,6 +740,7 @@ with tabs[6]:
                             loan_id=int(selected_loan_id),
                             amount=float(payment_amount),
                             payment_date=payment_date,
+                            payment_method=payment_method,
                             reference=payment_reference.strip() or None,
                             notes=payment_notes.strip() or None,
                             recorded_by=st.session_state.username,
@@ -791,12 +799,57 @@ with tabs[8]:
         if payments_df.empty:
             st.info("No repayment transactions have been recorded yet.")
         else:
-            st.dataframe(payments_df, use_container_width=True, hide_index=True)
+            payments_df = payments_df.copy()
+            payments_df["payment_date"] = pd.to_datetime(
+                payments_df["payment_date"], errors="coerce"
+            )
+            st.subheader("Payment summary")
+            total_collected = pd.to_numeric(
+                payments_df["amount"], errors="coerce"
+            ).fillna(0).sum()
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Transactions", f"{len(payments_df):,}")
+            c2.metric("Total collected", money(total_collected))
+            c3.metric("Payment methods", str(payments_df["payment_method"].fillna("Not specified").nunique()))
+
+            filter_col1, filter_col2 = st.columns(2)
+            methods = ["All"] + sorted(
+                payments_df["payment_method"].fillna("Not specified").astype(str).unique().tolist()
+            )
+            chosen_method = filter_col1.selectbox(
+                "Filter by payment method", methods, key="payment_history_method"
+            )
+            farmer_names = ["All"] + sorted(
+                payments_df["full_name"].dropna().astype(str).unique().tolist()
+            )
+            chosen_farmer = filter_col2.selectbox(
+                "Filter by farmer", farmer_names, key="payment_history_farmer"
+            )
+            filtered_payments = payments_df.copy()
+            if chosen_method != "All":
+                filtered_payments = filtered_payments[
+                    filtered_payments["payment_method"].fillna("Not specified").astype(str) == chosen_method
+                ]
+            if chosen_farmer != "All":
+                filtered_payments = filtered_payments[
+                    filtered_payments["full_name"].astype(str) == chosen_farmer
+                ]
+            st.subheader("Transactions")
+            st.dataframe(filtered_payments, use_container_width=True, hide_index=True)
             st.download_button(
-                "Export payment history",
-                data=payments_df.to_csv(index=False).encode("utf-8"),
+                "Export filtered payment history (CSV)",
+                data=filtered_payments.to_csv(index=False).encode("utf-8"),
                 file_name="agricredit_payment_history.csv",
                 mime="text/csv",
+            )
+            excel_buffer = io.BytesIO()
+            with pd.ExcelWriter(excel_buffer, engine="openpyxl") as writer:
+                filtered_payments.to_excel(writer, index=False, sheet_name="Payments")
+            st.download_button(
+                "Export filtered payment history (Excel)",
+                data=excel_buffer.getvalue(),
+                file_name="agricredit_payment_history.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             )
     except Exception as exc:
         st.error(f"Could not load payment history: {exc}")
