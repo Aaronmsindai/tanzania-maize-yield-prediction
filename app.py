@@ -307,7 +307,7 @@ with tabs[0]:
                 "interest_rate": interest_rate,
                 "prob_high_yield": probability,
                 "decision": decision,
-                "seeds_cost"=seed_cost,
+                "seeds_cost":seed_cost,
                 "fertilizer_cost": fertilizer_cost,
                 "pesticide_cost": pesticide_cost,
                 "labor_cost": labor_cost,
