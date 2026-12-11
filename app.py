@@ -692,13 +692,16 @@ with tabs[6]:
                 st.success("There are no outstanding loans.")
             else:
                 loan_records = active_loans.to_dict("records")
-                loan_ids = [int(row["id"]) for row in loan_records]
-                loan_lookup = {int(row["id"]): row for row in loan_records}
+loan_ids = [int(row["loan_id"]) for row in loan_records]
+loan_lookup = {
+    int(row["loan_id"]): row
+    for row in loan_records
+}
                 selected_loan_id = st.selectbox(
                     "Select loan account",
                     loan_ids,
                     format_func=lambda loan_id: (
-                        f"Loan #{loan_id} | {loan_lookup[loan_id].get('farmer_name', 'Farmer')} | "
+                        f"Loan #{loan_id} | {loan_lookup[loan_id].get('full_name', 'Farmer')} | "
                         f"Outstanding {money(loan_lookup[loan_id].get('outstanding_balance', 0))}"
                     ),
                 )
