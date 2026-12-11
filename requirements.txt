@@ -1,9 +1,9 @@
 streamlit
 pandas
 numpy
-scikit-learn
 joblib
+scikit-learn
+plotly
+streamlit-authenticator
 sqlalchemy
 psycopg2-binary
-streamlit-authenticator
-plotly
