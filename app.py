@@ -842,9 +842,20 @@ with tabs[8]:
                 file_name="agricredit_payment_history.csv",
                 mime="text/csv",
             )
+            # Excel cannot store timezone-aware datetimes. Convert any such
+            # columns to UTC and remove timezone metadata in the export copy.
+            excel_payments = filtered_payments.copy()
+            for column in excel_payments.columns:
+                if isinstance(excel_payments[column].dtype, pd.DatetimeTZDtype):
+                    excel_payments[column] = (
+                        excel_payments[column]
+                        .dt.tz_convert("UTC")
+                        .dt.tz_localize(None)
+                    )
+
             excel_buffer = io.BytesIO()
             with pd.ExcelWriter(excel_buffer, engine="openpyxl") as writer:
-                filtered_payments.to_excel(writer, index=False, sheet_name="Payments")
+                excel_payments.to_excel(writer, index=False, sheet_name="Payments")
             st.download_button(
                 "Export filtered payment history (Excel)",
                 data=excel_buffer.getvalue(),
