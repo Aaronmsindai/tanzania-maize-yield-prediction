@@ -135,6 +135,12 @@ def init_db():
             )
         """))
 
+        # Phase 5: add payment method without changing or deleting old payments.
+        conn.execute(text("""
+            ALTER TABLE public.loan_payments
+            ADD COLUMN IF NOT EXISTS payment_method TEXT
+        """))
+
         conn.execute(text("""
             CREATE INDEX IF NOT EXISTS idx_repayment_schedule_due_date
             ON public.repayment_schedule(due_date)
@@ -439,7 +445,7 @@ def get_loan_schedule(loan_id):
 
 
 def record_payment(loan_id, amount, payment_date, reference=None,
-                   notes=None, recorded_by=None):
+                   notes=None, recorded_by=None, payment_method="Not specified"):
     """Record a payment and allocate it to the oldest unpaid instalments."""
     init_db()
     amount = float(amount)
@@ -506,16 +512,17 @@ def record_payment(loan_id, amount, payment_date, reference=None,
         conn.execute(text("""
             INSERT INTO public.loan_payments (
                 loan_id, schedule_id, amount, payment_date,
-                reference, notes, recorded_by
+                payment_method, reference, notes, recorded_by
             ) VALUES (
                 :loan_id, :schedule_id, :amount, :payment_date,
-                :reference, :notes, :recorded_by
+                :payment_method, :reference, :notes, :recorded_by
             )
         """), {
             "loan_id": int(loan_id),
             "schedule_id": first_schedule_id,
             "amount": amount,
             "payment_date": payment_date,
+            "payment_method": str(payment_method or "Not specified").strip(),
             "reference": str(reference or "").strip() or None,
             "notes": str(notes or "").strip() or None,
             "recorded_by": str(recorded_by or "").strip() or None,
@@ -533,8 +540,8 @@ def get_loan_payments(loan_id=None):
     init_db()
     query = """
         SELECT p.id, p.loan_id, f.farmer_code, f.full_name,
-               p.amount, p.payment_date, p.reference, p.notes, p.recorded_by,
-               p.created_at
+               p.amount, p.payment_date, p.payment_method, p.reference,
+               p.notes, p.recorded_by, p.created_at
         FROM public.loan_payments p
         JOIN public.loans l ON l.id = p.loan_id
         JOIN public.farmers f ON f.id = l.farmer_id
