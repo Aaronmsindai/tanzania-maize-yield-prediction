@@ -265,7 +265,7 @@ with tabs[0]:
         if not region.strip():
             st.error("Please enter the farmer's region.")
         else:
-            total_expenses = seed_cost + fertilizer_cost + pesticide_cost + labor_cost + transport_cost + other_cost
+            total_expenses = seed_cost + fertilizer_cost + pesticide_cost + labour_cost + transport_cost + other_cost
             net_farm_income = expected_revenue - total_expenses
             # Phase 4 loan creation uses the one-year simple-interest total.
             estimated_repayment = loan_amount * (1 + interest_rate / 100)
