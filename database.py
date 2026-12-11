@@ -1,5 +1,5 @@
 import os
-from datetime import datetime
+from datetime import date, datetime
 
 import pandas as pd
 import streamlit as st
@@ -42,7 +42,7 @@ engine = create_engine(
 
 
 def init_db():
-    """Create table and add new columns without deleting existing records."""
+    """Create Phase 3 and Phase 4 tables additively; never delete old records."""
     with engine.begin() as conn:
         conn.execute(text("""
             CREATE TABLE IF NOT EXISTS public.loan_applications (
@@ -78,6 +78,72 @@ def init_db():
                 f"ADD COLUMN IF NOT EXISTS {name} {sql_type}"
             ))
 
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS public.farmers (
+                id BIGSERIAL PRIMARY KEY,
+                farmer_code TEXT UNIQUE NOT NULL,
+                full_name TEXT NOT NULL,
+                phone TEXT,
+                village TEXT,
+                region TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """))
+
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS public.loans (
+                id BIGSERIAL PRIMARY KEY,
+                application_id INTEGER NOT NULL UNIQUE
+                    REFERENCES public.loan_applications(id),
+                farmer_id BIGINT NOT NULL REFERENCES public.farmers(id),
+                principal DOUBLE PRECISION NOT NULL CHECK (principal > 0),
+                interest_rate DOUBLE PRECISION NOT NULL CHECK (interest_rate >= 0),
+                total_repayment DOUBLE PRECISION NOT NULL CHECK (total_repayment > 0),
+                repayment_plan TEXT NOT NULL,
+                start_date DATE NOT NULL,
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """))
+
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS public.repayment_schedule (
+                id BIGSERIAL PRIMARY KEY,
+                loan_id BIGINT NOT NULL REFERENCES public.loans(id)
+                    ON DELETE CASCADE,
+                installment_no INTEGER NOT NULL,
+                due_date DATE NOT NULL,
+                amount_due DOUBLE PRECISION NOT NULL CHECK (amount_due > 0),
+                amount_paid DOUBLE PRECISION NOT NULL DEFAULT 0
+                    CHECK (amount_paid >= 0),
+                status TEXT NOT NULL DEFAULT 'PENDING',
+                UNIQUE (loan_id, installment_no)
+            )
+        """))
+
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS public.loan_payments (
+                id BIGSERIAL PRIMARY KEY,
+                loan_id BIGINT NOT NULL REFERENCES public.loans(id),
+                schedule_id BIGINT REFERENCES public.repayment_schedule(id),
+                amount DOUBLE PRECISION NOT NULL CHECK (amount > 0),
+                payment_date DATE NOT NULL,
+                reference TEXT,
+                notes TEXT,
+                recorded_by TEXT,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """))
+
+        conn.execute(text("""
+            CREATE INDEX IF NOT EXISTS idx_repayment_schedule_due_date
+            ON public.repayment_schedule(due_date)
+        """))
+        conn.execute(text("""
+            CREATE INDEX IF NOT EXISTS idx_loan_payments_loan_id
+            ON public.loan_payments(loan_id)
+        """))
+
 
 def check_database():
     init_db()
@@ -109,7 +175,7 @@ def save_application(
     net_farm_income=None, estimated_repayment=None,
     repayment_coverage=None, decision_reason=None,
 ):
-    """Save a loan application and its itemized expense/affordability data."""
+    """Save a Phase 3 application and its financial assessment."""
     init_db()
     expenses = [
         seeds_cost, fertilizer_cost, pesticide_cost, labour_cost,
@@ -155,7 +221,7 @@ def save_application(
         "decision_reason": decision_reason,
     }
     with engine.begin() as conn:
-        conn.execute(text("""
+        result = conn.execute(text("""
             INSERT INTO public.loan_applications (
                 date, region, area_ha, loan_amount, expected_revenue,
                 interest_rate, prob_high_yield, decision,
@@ -171,7 +237,9 @@ def save_application(
                 :total_expenses, :net_farm_income, :estimated_repayment,
                 :repayment_coverage, :decision_reason
             )
+            RETURNING id
         """), params)
+        return int(result.scalar_one())
 
 
 def get_all_applications():
@@ -189,3 +257,309 @@ def get_all_applications():
     """)
     with engine.connect() as conn:
         return pd.read_sql_query(query, conn)
+
+
+# ---------------------------------------------------------------------
+# PHASE 4: FARMER PROFILES
+# ---------------------------------------------------------------------
+def create_farmer(farmer_code, full_name, phone, village, region):
+    init_db()
+    with engine.begin() as conn:
+        result = conn.execute(text("""
+            INSERT INTO public.farmers
+                (farmer_code, full_name, phone, village, region)
+            VALUES
+                (:farmer_code, :full_name, :phone, :village, :region)
+            RETURNING id
+        """), {
+            "farmer_code": str(farmer_code).strip(),
+            "full_name": str(full_name).strip(),
+            "phone": str(phone or "").strip() or None,
+            "village": str(village or "").strip() or None,
+            "region": str(region).strip(),
+        })
+        return int(result.scalar_one())
+
+
+def get_all_farmers():
+    init_db()
+    with engine.connect() as conn:
+        return pd.read_sql_query(text("""
+            SELECT id, farmer_code, full_name, phone, village, region, created_at
+            FROM public.farmers
+            ORDER BY full_name
+        """), conn)
+
+
+# ---------------------------------------------------------------------
+# PHASE 4: LOANS AND CUSTOM REPAYMENT SCHEDULES
+# ---------------------------------------------------------------------
+def create_loan(application_id, farmer_id, principal, interest_rate,
+                repayment_plan, start_date, installments):
+    """
+    Create a loan and its custom schedule in one transaction.
+
+    installments is a list of dictionaries:
+    [{"due_date": date(...), "amount_due": 100000}, ...]
+    """
+    init_db()
+    principal = float(principal)
+    interest_rate = float(interest_rate)
+    total_repayment = principal * (1 + interest_rate / 100.0)
+
+    if principal <= 0 or interest_rate < 0:
+        raise ValueError("Principal must be positive and interest cannot be negative.")
+    if not installments:
+        raise ValueError("Add at least one repayment instalment.")
+
+    normalized = []
+    for item in installments:
+        due = item["due_date"]
+        if isinstance(due, str):
+            due = date.fromisoformat(due)
+        amount = float(item["amount_due"])
+        if amount <= 0:
+            raise ValueError("Every instalment amount must be greater than zero.")
+        normalized.append({"due_date": due, "amount_due": amount})
+
+    if abs(sum(x["amount_due"] for x in normalized) - total_repayment) > 0.01:
+        raise ValueError(
+            f"Schedule total must equal the loan repayment total "
+            f"(TZS {total_repayment:,.2f})."
+        )
+    normalized.sort(key=lambda x: x["due_date"])
+
+    with engine.begin() as conn:
+        app = conn.execute(text("""
+            SELECT id, decision, loan_amount, interest_rate
+            FROM public.loan_applications
+            WHERE id = :application_id
+            FOR UPDATE
+        """), {"application_id": int(application_id)}).mappings().first()
+        if not app:
+            raise ValueError("The selected application does not exist.")
+        if str(app["decision"]).upper() != "APPROVED":
+            raise ValueError(
+                "Only applications marked APPROVED can be converted into loans. "
+                "REVIEW applications need an authorized decision first."
+            )
+        if abs(float(app["loan_amount"]) - principal) > 0.01:
+            raise ValueError("Loan principal must match the approved application amount.")
+        if abs(float(app["interest_rate"]) - interest_rate) > 0.01:
+            raise ValueError("Interest rate must match the approved application.")
+        farmer_exists = conn.execute(text("""
+            SELECT id FROM public.farmers WHERE id = :farmer_id
+        """), {"farmer_id": int(farmer_id)}).first()
+        if not farmer_exists:
+            raise ValueError("The selected farmer profile does not exist.")
+
+        loan_id = conn.execute(text("""
+            INSERT INTO public.loans (
+                application_id, farmer_id, principal, interest_rate,
+                total_repayment, repayment_plan, start_date
+            ) VALUES (
+                :application_id, :farmer_id, :principal, :interest_rate,
+                :total_repayment, :repayment_plan, :start_date
+            )
+            RETURNING id
+        """), {
+            "application_id": int(application_id),
+            "farmer_id": int(farmer_id),
+            "principal": principal,
+            "interest_rate": interest_rate,
+            "total_repayment": total_repayment,
+            "repayment_plan": str(repayment_plan),
+            "start_date": start_date,
+        }).scalar_one()
+
+        for number, item in enumerate(normalized, start=1):
+            conn.execute(text("""
+                INSERT INTO public.repayment_schedule
+                    (loan_id, installment_no, due_date, amount_due)
+                VALUES
+                    (:loan_id, :installment_no, :due_date, :amount_due)
+            """), {
+                "loan_id": int(loan_id),
+                "installment_no": number,
+                "due_date": item["due_date"],
+                "amount_due": item["amount_due"],
+            })
+        return int(loan_id)
+
+
+def get_all_loans():
+    init_db()
+    with engine.connect() as conn:
+        return pd.read_sql_query(text("""
+            SELECT
+                l.id AS loan_id,
+                l.application_id,
+                f.farmer_code,
+                f.full_name,
+                f.phone,
+                f.village,
+                f.region,
+                l.principal,
+                l.interest_rate,
+                l.total_repayment,
+                l.repayment_plan,
+                l.start_date,
+                l.status,
+                COALESCE(SUM(s.amount_paid), 0) AS amount_paid,
+                GREATEST(l.total_repayment - COALESCE(SUM(s.amount_paid), 0), 0)
+                    AS outstanding_balance,
+                MIN(s.due_date) FILTER (
+                    WHERE s.amount_paid < s.amount_due
+                ) AS next_due_date
+            FROM public.loans l
+            JOIN public.farmers f ON f.id = l.farmer_id
+            LEFT JOIN public.repayment_schedule s ON s.loan_id = l.id
+            GROUP BY l.id, f.id
+            ORDER BY l.id DESC
+        """), conn)
+
+
+def get_loan_schedule(loan_id):
+    init_db()
+    with engine.connect() as conn:
+        return pd.read_sql_query(text("""
+            SELECT id, loan_id, installment_no, due_date, amount_due,
+                   amount_paid,
+                   GREATEST(amount_due - amount_paid, 0) AS remaining,
+                   CASE
+                       WHEN amount_paid >= amount_due THEN 'PAID'
+                       WHEN due_date < CURRENT_DATE THEN 'OVERDUE'
+                       WHEN amount_paid > 0 THEN 'PARTIALLY PAID'
+                       ELSE 'PENDING'
+                   END AS current_status
+            FROM public.repayment_schedule
+            WHERE loan_id = :loan_id
+            ORDER BY due_date, installment_no
+        """), conn, params={"loan_id": int(loan_id)})
+
+
+def record_payment(loan_id, amount, payment_date, reference=None,
+                   notes=None, recorded_by=None):
+    """Record a payment and allocate it to the oldest unpaid instalments."""
+    init_db()
+    amount = float(amount)
+    if amount <= 0:
+        raise ValueError("Payment amount must be greater than zero.")
+    if isinstance(payment_date, str):
+        payment_date = date.fromisoformat(payment_date)
+
+    with engine.begin() as conn:
+        loan = conn.execute(text("""
+            SELECT id, total_repayment, status
+            FROM public.loans
+            WHERE id = :loan_id
+            FOR UPDATE
+        """), {"loan_id": int(loan_id)}).mappings().first()
+        if not loan:
+            raise ValueError("Loan not found.")
+        if loan["status"] != "ACTIVE":
+            raise ValueError("Payments can only be recorded against ACTIVE loans.")
+
+        schedules = conn.execute(text("""
+            SELECT id, amount_due, amount_paid
+            FROM public.repayment_schedule
+            WHERE loan_id = :loan_id
+              AND amount_paid < amount_due
+            ORDER BY due_date, installment_no
+            FOR UPDATE
+        """), {"loan_id": int(loan_id)}).mappings().all()
+
+        outstanding = sum(
+            float(row["amount_due"]) - float(row["amount_paid"])
+            for row in schedules
+        )
+        if amount > outstanding + 0.01:
+            raise ValueError(
+                f"Payment exceeds the outstanding balance of TZS {outstanding:,.2f}."
+            )
+
+        remaining = amount
+        first_schedule_id = None
+        for row in schedules:
+            due_remaining = float(row["amount_due"]) - float(row["amount_paid"])
+            allocation = min(remaining, due_remaining)
+            if allocation > 0:
+                conn.execute(text("""
+                    UPDATE public.repayment_schedule
+                    SET amount_paid = amount_paid + :allocation,
+                        status = CASE
+                            WHEN amount_paid + :allocation >= amount_due
+                                THEN 'PAID'
+                            ELSE 'PARTIALLY PAID'
+                        END
+                    WHERE id = :schedule_id
+                """), {
+                    "allocation": allocation,
+                    "schedule_id": int(row["id"]),
+                })
+                if first_schedule_id is None:
+                    first_schedule_id = int(row["id"])
+                remaining -= allocation
+            if remaining <= 0.000001:
+                break
+
+        conn.execute(text("""
+            INSERT INTO public.loan_payments (
+                loan_id, schedule_id, amount, payment_date,
+                reference, notes, recorded_by
+            ) VALUES (
+                :loan_id, :schedule_id, :amount, :payment_date,
+                :reference, :notes, :recorded_by
+            )
+        """), {
+            "loan_id": int(loan_id),
+            "schedule_id": first_schedule_id,
+            "amount": amount,
+            "payment_date": payment_date,
+            "reference": str(reference or "").strip() or None,
+            "notes": str(notes or "").strip() or None,
+            "recorded_by": str(recorded_by or "").strip() or None,
+        })
+
+        remaining_after = max(outstanding - amount, 0)
+        if remaining_after <= 0.01:
+            conn.execute(text("""
+                UPDATE public.loans SET status = 'PAID'
+                WHERE id = :loan_id
+            """), {"loan_id": int(loan_id)})
+
+
+def get_loan_payments(loan_id=None):
+    init_db()
+    query = """
+        SELECT p.id, p.loan_id, f.farmer_code, f.full_name,
+               p.amount, p.payment_date, p.reference, p.notes, p.recorded_by,
+               p.created_at
+        FROM public.loan_payments p
+        JOIN public.loans l ON l.id = p.loan_id
+        JOIN public.farmers f ON f.id = l.farmer_id
+    """
+    params = {}
+    if loan_id is not None:
+        query += " WHERE p.loan_id = :loan_id"
+        params["loan_id"] = int(loan_id)
+    query += " ORDER BY p.payment_date DESC, p.id DESC"
+    with engine.connect() as conn:
+        return pd.read_sql_query(text(query), conn, params=params)
+
+
+def refresh_loan_statuses():
+    """Mark loans paid when all schedule instalments have been settled."""
+    init_db()
+    with engine.begin() as conn:
+        conn.execute(text("""
+            UPDATE public.loans l
+            SET status = 'PAID'
+            WHERE l.status = 'ACTIVE'
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM public.repayment_schedule s
+                  WHERE s.loan_id = l.id
+                    AND s.amount_paid < s.amount_due
+              )
+        """))
