@@ -253,7 +253,7 @@ with tabs[0]:
             fertilizer_cost = st.number_input("Fertilizer (TZS)", min_value=0.0, value=100000.0, step=1000.0)
         with c2:
             pesticide_cost = st.number_input("Pesticides (TZS)", min_value=0.0, value=30000.0, step=1000.0)
-            labor_cost = st.number_input("Labour (TZS)", min_value=0.0, value=120000.0, step=1000.0)
+            labour_cost = st.number_input("Labour (TZS)", min_value=0.0, value=120000.0, step=1000.0)
             transport_cost = st.number_input("Transport (TZS)", min_value=0.0, value=40000.0, step=1000.0)
         with c3:
             other_cost = st.number_input("Other expenses (TZS)", min_value=0.0, value=10000.0, step=1000.0)
