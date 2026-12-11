@@ -1,33 +1,77 @@
+import os
+from datetime import datetime
+
 import pandas as pd
 import streamlit as st
-
-from datetime import datetime
 from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 
 
 # -------------------------------------------------------------------
 # 1. DATABASE CONNECTION
 # -------------------------------------------------------------------
-# In Streamlit Cloud, add DATABASE_URL under:
-# App -> Settings -> Secrets
+# Streamlit Community Cloud:
+#   App -> Settings -> Secrets
 #
-# Locally, put the same setting in:
-# .streamlit/secrets.toml
+# Add:
+# DATABASE_URL = "postgresql://postgres.PROJECT_REF:YOUR_PASSWORD@HOST:5432/postgres"
 #
-# Example format (replace the password with your real database password):
-# DATABASE_URL = "postgresql+psycopg2://postgres:YOUR_PASSWORD@YOUR_HOST:5432/postgres"
+# Local development:
+#   .streamlit/secrets.toml
+#
+# Do not put your real database password in this file or commit secrets.toml.
 
-try:
-    DATABASE_URL = st.secrets["DATABASE_URL"]
-except Exception as exc:
-    raise RuntimeError(
-        "DATABASE_URL is missing. Add it to Streamlit Cloud Secrets "
-        "or your local .streamlit/secrets.toml file."
-    ) from exc
+def _get_database_url():
+    """Read the database URL from Streamlit secrets or an environment variable."""
+    database_url = None
+
+    try:
+        database_url = st.secrets.get("DATABASE_URL")
+    except Exception:
+        # st.secrets may not be configured when running outside Streamlit.
+        database_url = None
+
+    if not database_url:
+        database_url = os.getenv("DATABASE_URL")
+
+    if not database_url:
+        raise RuntimeError(
+            "DATABASE_URL is missing. Add it under Streamlit Cloud -> "
+            "App settings -> Secrets, or set it in your local "
+            ".streamlit/secrets.toml file."
+        )
+
+    try:
+        url = make_url(str(database_url).strip())
+    except Exception as exc:
+        raise RuntimeError(
+            "DATABASE_URL is not a valid PostgreSQL connection URL. "
+            "Check the username, password, host, port, and database name."
+        ) from exc
+
+    if url.drivername in ("postgres", "postgresql"):
+        url = url.set(drivername="postgresql+psycopg")
+
+    if url.drivername == "postgresql+psycopg2":
+        # This project uses Psycopg 3 (psycopg[binary]).
+        url = url.set(drivername="postgresql+psycopg")
+
+    if not url.drivername.startswith("postgresql"):
+        raise RuntimeError(
+            "DATABASE_URL must use PostgreSQL, for example "
+            "postgresql://username:password@host:5432/postgres."
+        )
+
+    return url
+
+
+DATABASE_URL = _get_database_url()
 
 engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True,
+    pool_recycle=300,
+    connect_args={"connect_timeout": 15},
 )
 
 
