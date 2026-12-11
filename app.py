@@ -1,33 +1,33 @@
+import calendar
+import io
+import math
 import os
-from io import BytesIO
+from datetime import date, datetime
 
 import joblib
 import pandas as pd
 import streamlit as st
-import streamlit_authenticator as stauth
+from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OrdinalEncoder
+from sklearn.model_selection import train_test_split
 
 import database
 
 
-# -------------------------------------------------------------------
+# ============================================================
 # PAGE CONFIGURATION
-# -------------------------------------------------------------------
+# ============================================================
 st.set_page_config(
     page_title="AgriCredit Pro",
-    page_icon="🏦",
+    page_icon="🌽",
     layout="wide",
 )
 
-
-# -------------------------------------------------------------------
-# MODEL TRAINING / LOADING
-# -------------------------------------------------------------------
-# Versioned filename: this prevents an older model file from being loaded
-# after changing the model preprocessing.
-MODEL_PATH = "rf_credit_risk_model_v2.pkl"
-DATA_PATH = "sample_data.csv"
+MODEL_FILE = "rf_credit_risk_model_v2.pkl"
+DATA_FILE = "sample_data.csv"
 
 FEATURES = [
     "AgYearStart",
@@ -38,842 +38,770 @@ FEATURES = [
     "L2_GID",
     "L3_GID",
 ]
+TARGET_SOURCE = "Yield_ton_ha_"
+TARGET = "high_yield"
 
-GEO_COLUMNS = ["L1_GID", "L2_GID", "L3_GID"]
-
-REQUIRED_DATA_COLUMNS = [
-    "Yield_ton_ha_",
+NUMERIC_FEATURES = [
     "AgYearStart",
     "ReportedArea_ha_",
     "GPS_lat",
     "GPS_lon",
-    "L1_GID",
-    "L2_GID",
-    "L3_GID",
 ]
+CATEGORICAL_FEATURES = ["L1_GID", "L2_GID", "L3_GID"]
 
 
-@st.cache_resource(show_spinner=False)
-def load_and_train_model():
-    """
-    Load the saved model bundle or train one from sample_data.csv.
+# ============================================================
+# MODEL HELPERS
+# ============================================================
+@st.cache_resource
+def load_or_train_model():
+    """Load the saved crop-yield model or train it from sample_data.csv."""
+    if os.path.exists(MODEL_FILE):
+        try:
+            return joblib.load(MODEL_FILE), None
+        except Exception as exc:
+            st.warning(f"Saved model could not be loaded. A new model will be trained. ({exc})")
 
-    The bundle stores both the Random Forest and the geographic encoder,
-    so prediction-time preprocessing matches training-time preprocessing.
-    """
-    if os.path.exists(MODEL_PATH):
-        saved = joblib.load(MODEL_PATH)
-        if (
-            isinstance(saved, dict)
-            and "model" in saved
-            and "geo_encoder" in saved
-            and "features" in saved
-        ):
-            return saved
-        # Ignore old/incompatible model formats and retrain below.
-
-    if not os.path.exists(DATA_PATH):
-        raise FileNotFoundError(
-            f"Training data file '{DATA_PATH}' was not found. "
-            "Upload sample_data.csv to the same GitHub repository folder "
-            "as app.py."
+    if not os.path.exists(DATA_FILE):
+        return None, (
+            f"Could not find {DATA_FILE}. Upload the training CSV to the same "
+            "GitHub folder as app.py, or add the trained model file."
         )
 
-    # Read the CSV once. low_memory=False avoids mixed-type inference issues.
-    df = pd.read_csv(DATA_PATH, low_memory=False)
+    data = pd.read_csv(DATA_FILE)
+    missing = [column for column in FEATURES + [TARGET_SOURCE] if column not in data.columns]
+    if missing:
+        return None, f"The training CSV is missing these required columns: {', '.join(missing)}"
 
-    missing_columns = [
-        column for column in REQUIRED_DATA_COLUMNS
-        if column not in df.columns
-    ]
-    if missing_columns:
-        raise ValueError(
-            "sample_data.csv is missing required columns: "
-            + ", ".join(missing_columns)
-        )
+    data = data[FEATURES + [TARGET_SOURCE]].copy()
+    data[TARGET_SOURCE] = pd.to_numeric(data[TARGET_SOURCE], errors="coerce")
+    data = data.dropna(subset=[TARGET_SOURCE])
+    data[TARGET] = (data[TARGET_SOURCE] >= 1.0).astype(int)
 
-    # Ensure model inputs and target are numeric where required.
-    numeric_columns = [
-        "Yield_ton_ha_",
-        "AgYearStart",
-        "ReportedArea_ha_",
-        "GPS_lat",
-        "GPS_lon",
-    ]
-    for column in numeric_columns:
-        df[column] = pd.to_numeric(df[column], errors="coerce")
+    if len(data) < 5 or data[TARGET].nunique() < 2:
+        return None, "The training data needs at least five usable rows and examples of both yield classes."
 
-    # Treat empty geography values as missing, then remove unusable rows.
-    for column in GEO_COLUMNS:
-        df[column] = df[column].astype("string").str.strip()
-        df[column] = df[column].replace("", pd.NA)
+    X = data[FEATURES].copy()
+    y = data[TARGET]
 
-    df = df.dropna(subset=REQUIRED_DATA_COLUMNS).copy()
-
-    if df.empty:
-        raise ValueError(
-            "No usable training rows remain after removing missing or "
-            "invalid values. Check the required columns in sample_data.csv."
-        )
-
-    # The target is high yield (1) versus low yield (0).
-    df["High_Yield"] = (df["Yield_ton_ha_"] >= 1.0).astype("int8")
-
-    if df["High_Yield"].nunique() < 2:
-        raise ValueError(
-            "The training data must contain both high-yield and low-yield "
-            "examples. The current CSV contains only one target class."
-        )
-
-    X = df[FEATURES].copy()
-    y = df["High_Yield"]
-
-    # Fit and save the same encoder used later for manual and bulk predictions.
-    geo_encoder = OrdinalEncoder(
-        handle_unknown="use_encoded_value",
-        unknown_value=-1,
+    numeric_pipeline = Pipeline(
+        steps=[("imputer", SimpleImputer(strategy="median"))]
     )
-    X[GEO_COLUMNS] = geo_encoder.fit_transform(
-        X[GEO_COLUMNS].astype(str)
+    categorical_pipeline = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="most_frequent")),
+            ("encoder", OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1)),
+        ]
     )
-
-    # Parallel training uses the available CPU cores on Streamlit Cloud.
-    model = RandomForestClassifier(
-        n_estimators=60,
-        max_depth=12,
-        min_samples_leaf=2,
-        random_state=42,
-        class_weight="balanced",
-        n_jobs=-1,
-    )
-    model.fit(X, y)
-
-    model_bundle = {
-        "model": model,
-        "geo_encoder": geo_encoder,
-        "features": FEATURES,
-    }
-
-    # Write atomically so an interrupted deployment does not leave a
-    # partially written model file.
-    temporary_model_path = MODEL_PATH + ".tmp"
-    joblib.dump(model_bundle, temporary_model_path)
-    os.replace(temporary_model_path, MODEL_PATH)
-
-    return model_bundle
-
-
-def prepare_prediction_features(model_bundle, input_data):
-    """Apply exactly the same feature ordering and geographic encoding."""
-    prediction_data = input_data[FEATURES].copy()
-
-    for column in GEO_COLUMNS:
-        prediction_data[column] = prediction_data[column].astype(str)
-
-    prediction_data[GEO_COLUMNS] = model_bundle["geo_encoder"].transform(
-        prediction_data[GEO_COLUMNS]
-    )
-
-    return prediction_data
-
-
-def predict_high_yield(model_bundle, input_data):
-    """Return the model probability for the High_Yield class."""
-    prediction_data = prepare_prediction_features(model_bundle, input_data)
-    model = model_bundle["model"]
-    probabilities = model.predict_proba(prediction_data)[0]
-    class_labels = list(model.classes_)
-
-    if 1 not in class_labels:
-        return 0.0
-
-    return float(probabilities[class_labels.index(1)])
-
-
-try:
-    with st.spinner(
-        "Preparing the AI model. The first run may take a few minutes..."
-    ):
-        clf = load_and_train_model()
-
-    st.success("AI model loaded and ready.")
-
-except Exception as exc:
-    st.error("The machine-learning model could not be loaded or trained.")
-    st.exception(exc)
-    st.info(
-        "Check that sample_data.csv exists beside app.py and contains all "
-        "required columns. If training is still slow, check the CSV file size."
-    )
-    st.stop()
-
-
-# -------------------------------------------------------------------
-# AUTHENTICATION
-# -------------------------------------------------------------------
-# Demo credentials. Replace these with securely stored, hashed passwords
-# before deploying this application for real users.
-names = ["Loan Officer", "Admin"]
-usernames = ["officer", "admin"]
-passwords = ["password123", "admin123"]
-
-credentials = {"usernames": {}}
-for username, name, password in zip(usernames, names, passwords):
-    credentials["usernames"][username] = {
-        "name": name,
-        "password": password,
-    }
-
-authenticator = stauth.Authenticate(
-    credentials,
-    "agri_credit_cookie",
-    st.secrets.get("COOKIE_KEY", "replace-this-cookie-key-with-a-long-random-secret-32-chars-minimum"),
-    cookie_expiry_days=30,
-)
-
-authenticator.login("main")
-
-authentication_status = st.session_state.get("authentication_status")
-logged_in_name = st.session_state.get("name")
-
-if authentication_status is False:
-    st.error("Username/password is incorrect.")
-
-elif authentication_status is None:
-    st.warning("Please enter your username and password.")
-
-elif authentication_status:
-    authenticator.logout("Logout", "sidebar")
-    st.sidebar.write(f"Logged in as: **{logged_in_name}**")
-
-    st.title("🏦 AgriCredit Pro: Intelligent Loan Assessor")
-
-    tab1, tab2, tab3, tab4 = st.tabs(
-        [
-            "Manual Assessment",
-            "Bulk Assessment (CSV)",
-            "Database History",
-            "Credit Officer Dashboard",
+    preprocessor = ColumnTransformer(
+        transformers=[
+            ("numeric", numeric_pipeline, NUMERIC_FEATURES),
+            ("categorical", categorical_pipeline, CATEGORICAL_FEATURES),
         ]
     )
 
-    # ----------------------------------------------------------------
-    # TAB 1: MANUAL LOAN ASSESSMENT
-    # ----------------------------------------------------------------
-    with tab1:
-        st.subheader("📍 Farmer and Farm Details")
+    classifier = RandomForestClassifier(
+        n_estimators=250,
+        random_state=42,
+        class_weight="balanced",
+    )
+    model = Pipeline(
+        steps=[("preprocessor", preprocessor), ("classifier", classifier)]
+    )
+    model.fit(X, y)
+
+    try:
+        joblib.dump(model, MODEL_FILE)
+    except Exception:
+        pass
+
+    return model, None
+
+
+def predict_yield_probability(model, assessment):
+    row = pd.DataFrame([{column: assessment[column] for column in FEATURES}])
+    probabilities = model.predict_proba(row)[0]
+    classes = list(model.named_steps["classifier"].classes_)
+    if 1 in classes:
+        return float(probabilities[classes.index(1)])
+    return 0.0
+
+
+def money(value):
+    return f"TZS {float(value):,.0f}"
+
+
+def add_months(source_date, months):
+    """Add calendar months without overflowing short months."""
+    month_index = source_date.month - 1 + months
+    year = source_date.year + month_index // 12
+    month = month_index % 12 + 1
+    day = min(source_date.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def safe_dataframe(data):
+    if data is None:
+        return pd.DataFrame()
+    if isinstance(data, pd.DataFrame):
+        return data
+    return pd.DataFrame(data)
+
+
+# ============================================================
+# LOGIN
+# ============================================================
+if "authenticated" not in st.session_state:
+    st.session_state.authenticated = False
+if "username" not in st.session_state:
+    st.session_state.username = ""
+
+if not st.session_state.authenticated:
+    st.title("🌽 AgriCredit Pro")
+    st.subheader("Agricultural Credit Risk Assessment")
+    st.info("Demo sign-in credentials are provided below. Replace demo authentication before using this system for real lending.")
+
+    with st.form("login_form"):
+        username = st.text_input("Username")
+        password = st.text_input("Password", type="password")
+        submitted = st.form_submit_button("Log in", use_container_width=True)
+
+    if submitted:
+        demo_users = {
+            "officer": "password123",
+            "admin": "admin123",
+        }
+        if username in demo_users and password == demo_users[username]:
+            st.session_state.authenticated = True
+            st.session_state.username = username
+            st.rerun()
+        else:
+            st.error("Incorrect username or password.")
+
+    st.caption("Demo accounts: officer / password123  |  admin / admin123")
+    st.stop()
+
+
+# ============================================================
+# DATABASE INITIALIZATION
+# ============================================================
+st.title("🌽 AgriCredit Pro")
+st.caption(f"Signed in as {st.session_state.username}")
+
+top_left, top_right = st.columns([5, 1])
+with top_right:
+    if st.button("Log out"):
+        st.session_state.authenticated = False
+        st.session_state.username = ""
+        st.rerun()
+
+try:
+    database.init_db()
+except Exception as exc:
+    st.error("The database could not be initialized. Check DATABASE_URL in Streamlit Secrets.")
+    st.code(str(exc))
+    st.stop()
+
+model, model_error = load_or_train_model()
+if model_error:
+    st.warning(f"Crop-yield model unavailable: {model_error}")
+    st.info("Farmer registration, loan management, and repayment tracking can still be used. Manual and bulk crop-yield assessments require the model.")
+
+tabs = st.tabs(
+    [
+        "Manual Assessment",
+        "Bulk Assessment",
+        "Database History",
+        "Credit Officer Dashboard",
+        "Farmer Registration",
+        "Loan Creation",
+        "Repayments",
+        "Loan Portfolio",
+        "Payment History",
+    ]
+)
+
+
+# ============================================================
+# TAB 1: MANUAL ASSESSMENT
+# ============================================================
+with tabs[0]:
+    st.header("Manual Credit Assessment")
+    st.write("Assess crop-yield potential and repayment capacity. Crop-yield probability is not the same as probability of repayment.")
+
+    with st.form("manual_assessment_form"):
+        st.subheader("Farmer and farm details")
         col1, col2, col3 = st.columns(3)
-
         with col1:
-            region_name = st.selectbox(
-                "Select Region",
-                ["Geita", "Mbeya", "Arusha", "Dar es Salaam", "Mwanza"],
-            )
-            area_ha = st.number_input(
-                "Farm Area (Hectares)", min_value=0.1,
-                max_value=50.0, value=1.5, step=0.1,
-            )
-            year = st.number_input(
-                "Agricultural Year", min_value=2010,
-                max_value=2026, value=2023,
-            )
-
+            region = st.text_input("Region", placeholder="e.g. Dodoma")
+            area_ha = st.number_input("Farm area (hectares)", min_value=0.01, value=1.0, step=0.1)
+            ag_year = st.number_input("Agricultural year start", min_value=2000, max_value=2100, value=date.today().year, step=1)
         with col2:
-            lat = st.number_input(
-                "Latitude", min_value=-12.0, max_value=0.0,
-                value=-6.8, format="%.4f",
-            )
-            lon = st.number_input(
-                "Longitude", min_value=29.0, max_value=41.0,
-                value=39.2, format="%.4f",
-            )
-
+            gps_lat = st.number_input("GPS latitude", min_value=-90.0, max_value=90.0, value=-6.0, format="%.6f")
+            gps_lon = st.number_input("GPS longitude", min_value=-180.0, max_value=180.0, value=35.0, format="%.6f")
+            l1_gid = st.text_input("L1 geographic code", value="Unknown")
         with col3:
-            loan_amount = st.number_input(
-                "Loan Amount Requested (TZS)", min_value=10000,
-                max_value=10000000, value=500000, step=50000,
-            )
-            expected_revenue = st.number_input(
-                "Expected Gross Harvest Revenue (TZS)",
-                min_value=0, max_value=20000000,
-                value=1200000, step=50000,
-            )
-            interest_rate = st.slider(
-                "Loan Interest Rate (%)", min_value=0,
-                max_value=30, value=15,
-            )
+            l2_gid = st.text_input("L2 geographic code", value="Unknown")
+            l3_gid = st.text_input("L3 geographic code", value="Unknown")
+            loan_amount = st.number_input("Loan principal requested (TZS)", min_value=0.0, value=500000.0, step=10000.0)
 
-        st.divider()
-        st.subheader("🌱 Itemized Farming Expenses (TZS)")
-        st.caption(
-            "Enter the estimated costs for this same harvest/loan repayment period. "
-            "Gross revenue is before these expenses are deducted."
-        )
+        st.subheader("Expected income and expenses")
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            expected_revenue = st.number_input("Expected crop revenue (TZS)", min_value=0.0, value=900000.0, step=10000.0)
+            seed_cost = st.number_input("Seeds (TZS)", min_value=0.0, value=50000.0, step=1000.0)
+            fertilizer_cost = st.number_input("Fertilizer (TZS)", min_value=0.0, value=100000.0, step=1000.0)
+        with c2:
+            pesticide_cost = st.number_input("Pesticides (TZS)", min_value=0.0, value=30000.0, step=1000.0)
+            labor_cost = st.number_input("Labour (TZS)", min_value=0.0, value=120000.0, step=1000.0)
+            transport_cost = st.number_input("Transport (TZS)", min_value=0.0, value=40000.0, step=1000.0)
+        with c3:
+            other_cost = st.number_input("Other expenses (TZS)", min_value=0.0, value=10000.0, step=1000.0)
+            interest_rate = st.number_input("Annual simple interest rate (%)", min_value=0.0, max_value=100.0, value=12.0, step=0.5)
 
-        expense_col1, expense_col2, expense_col3, expense_col4 = st.columns(4)
-        with expense_col1:
-            seeds_cost = st.number_input("Seeds & planting materials", min_value=0, value=100000, step=10000)
-            fertilizer_cost = st.number_input("Fertilizers", min_value=0, value=150000, step=10000)
-        with expense_col2:
-            pesticide_cost = st.number_input("Pesticides & herbicides", min_value=0, value=50000, step=10000)
-            labour_cost = st.number_input("Farm labour", min_value=0, value=100000, step=10000)
-        with expense_col3:
-            machinery_cost = st.number_input("Land preparation & machinery", min_value=0, value=50000, step=10000)
-            irrigation_cost = st.number_input("Irrigation & water", min_value=0, value=0, step=10000)
-        with expense_col4:
-            transport_cost = st.number_input("Transportation & storage", min_value=0, value=50000, step=10000)
-            other_cost = st.number_input("Other farming expenses", min_value=0, value=0, step=10000)
+        assess = st.form_submit_button("Assess application", use_container_width=True)
 
-        total_expenses = (
-            seeds_cost + fertilizer_cost + pesticide_cost + labour_cost
-            + machinery_cost + irrigation_cost + transport_cost + other_cost
-        )
-        net_farm_income = expected_revenue - total_expenses
-        interest_amount = loan_amount * (interest_rate / 100.0)
-        total_repayment = loan_amount + interest_amount
-        repayment_coverage = (
-            net_farm_income / total_repayment if total_repayment > 0 else 0.0
-        )
+    if assess:
+        if not region.strip():
+            st.error("Please enter the farmer's region.")
+        else:
+            total_expenses = seed_cost + fertilizer_cost + pesticide_cost + labor_cost + transport_cost + other_cost
+            net_farm_income = expected_revenue - total_expenses
+            # Phase 4 loan creation uses the one-year simple-interest total.
+            estimated_repayment = loan_amount * (1 + interest_rate / 100)
+            repayment_coverage = net_farm_income / estimated_repayment if estimated_repayment > 0 else 0.0
 
-        st.divider()
-        st.subheader("📊 Financial Summary")
-        metric1, metric2, metric3, metric4 = st.columns(4)
-        metric1.metric("Gross revenue", f"TZS {expected_revenue:,.0f}")
-        metric2.metric("Total expenses", f"TZS {total_expenses:,.0f}")
-        metric3.metric("Net farm income", f"TZS {net_farm_income:,.0f}")
-        metric4.metric("Estimated repayment", f"TZS {total_repayment:,.0f}")
+            probability = None
+            if model is not None:
+                try:
+                    probability = predict_yield_probability(
+                        model,
+                        {
+                            "AgYearStart": ag_year,
+                            "ReportedArea_ha_": area_ha,
+                            "GPS_lat": gps_lat,
+                            "GPS_lon": gps_lon,
+                            "L1_GID": l1_gid,
+                            "L2_GID": l2_gid,
+                            "L3_GID": l3_gid,
+                        },
+                    )
+                except Exception as exc:
+                    st.warning(f"Yield prediction could not be completed: {exc}")
 
-        if total_expenses > expected_revenue:
-            st.warning("Farming expenses exceed gross harvest revenue. Review the figures before assessing repayment capacity.")
-
-        if st.button("Evaluate Loan Application", type="primary"):
-            default_region_id = 12
-            input_data = pd.DataFrame(
-                {
-                    "AgYearStart": [year],
-                    "ReportedArea_ha_": [area_ha],
-                    "GPS_lat": [lat],
-                    "GPS_lon": [lon],
-                    "L1_GID": [default_region_id],
-                    "L2_GID": [default_region_id],
-                    "L3_GID": [default_region_id],
-                },
-                columns=FEATURES,
-            )
-
-            # Yield probability is displayed as an agricultural indicator only.
-            prob_high_yield = predict_high_yield(clf, input_data)
-
-            # Transparent preliminary affordability rules; not a validated
-            # credit-risk model or a substitute for lender policy.
             if net_farm_income <= 0 or repayment_coverage < 1.0:
                 decision = "REJECTED"
-                decision_reason = "Net farm income does not cover the estimated loan repayment."
+                reason = "Net farm income is not positive or does not cover the estimated repayment."
             elif repayment_coverage < 1.25:
                 decision = "REVIEW"
-                decision_reason = "Repayment is covered, but the safety margin is below 1.25x."
+                reason = "Repayment coverage is between 1.00x and 1.25x; officer review is required."
             else:
                 decision = "APPROVED"
-                decision_reason = "Net farm income covers the estimated repayment with at least a 1.25x margin."
+                reason = "Repayment coverage is at least 1.25x and net farm income is positive."
 
-            st.write(f"**AI probability of high crop yield:** {prob_high_yield * 100:.1f}%")
-            st.caption("This is a crop-yield indicator, not a probability of loan repayment.")
+            st.session_state.last_assessment = {
+                "region": region.strip(),
+                "area_ha": area_ha,
+                "loan_amount": loan_amount,
+                "expected_revenue": expected_revenue,
+                "interest_rate": interest_rate,
+                "prob_high_yield": probability,
+                "decision": decision,
+                "seed_cost": seed_cost,
+                "fertilizer_cost": fertilizer_cost,
+                "pesticide_cost": pesticide_cost,
+                "labor_cost": labor_cost,
+                "transport_cost": transport_cost,
+                "other_cost": other_cost,
+                "total_expenses": total_expenses,
+                "net_farm_income": net_farm_income,
+                "estimated_repayment": estimated_repayment,
+                "repayment_coverage": repayment_coverage,
+                "decision_reason": reason,
+            }
 
-            result1, result2 = st.columns(2)
-            result1.metric("Net farm income", f"TZS {net_farm_income:,.0f}")
-            result2.metric("Repayment coverage", f"{repayment_coverage:.2f}x")
+    if "last_assessment" in st.session_state:
+        result = st.session_state.last_assessment
+        st.divider()
+        st.subheader("Assessment result")
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Decision", result["decision"])
+        k2.metric("Net farm income", money(result["net_farm_income"]))
+        k3.metric("Estimated repayment", money(result["estimated_repayment"]))
+        k4.metric("Repayment coverage", f'{result["repayment_coverage"]:.2f}x')
 
-            if decision == "APPROVED":
-                st.success(f"**PRELIMINARY PASS** — {decision_reason}")
-            elif decision == "REVIEW":
-                st.warning(f"**MANUAL REVIEW REQUIRED** — {decision_reason}")
-            else:
-                st.error(f"**DOES NOT MEET AFFORDABILITY RULES** — {decision_reason}")
+        if result["prob_high_yield"] is not None:
+            st.metric("Estimated high-yield probability", f'{result["prob_high_yield"]:.1%}')
+        st.write(f"**Decision reason:** {result['decision_reason']}")
+        st.caption("Yield probability estimates crop-yield class only. It must not be interpreted as the probability that the farmer will repay.")
 
+        if st.button("Save assessment to database", key="save_manual_assessment"):
             try:
-                database.save_application(
-                    region=region_name,
-                    area_ha=area_ha,
-                    loan_amount=loan_amount,
-                    expected_revenue=expected_revenue,
-                    interest_rate=interest_rate,
-                    prob_high_yield=prob_high_yield,
-                    decision=decision,
-                    seeds_cost=seeds_cost,
-                    fertilizer_cost=fertilizer_cost,
-                    pesticide_cost=pesticide_cost,
-                    labour_cost=labour_cost,
-                    machinery_cost=machinery_cost,
-                    irrigation_cost=irrigation_cost,
-                    transport_cost=transport_cost,
-                    other_cost=other_cost,
-                    total_expenses=total_expenses,
-                    net_farm_income=net_farm_income,
-                    estimated_repayment=total_repayment,
-                    repayment_coverage=repayment_coverage,
-                    decision_reason=decision_reason,
-                )
-                st.success("Application and itemized expenses saved to Supabase.")
+                application_id = database.save_application(**result)
+                st.success(f"Application saved successfully. Application ID: {application_id}")
             except Exception as exc:
-                st.error("Assessment completed, but saving to the database failed.")
-                st.exception(exc)
+                st.error(f"Could not save the assessment: {exc}")
 
-    # ----------------------------------------------------------------
-    # TAB 2: BULK ASSESSMENT FROM CSV
-    # ----------------------------------------------------------------
-    with tab2:
-        st.subheader("📁 Bulk Loan Assessment")
-        st.markdown("Upload a CSV file containing multiple farmers.")
 
-        uploaded_file = st.file_uploader(
-            "Upload Farmer Portfolio (CSV)",
-            type=["csv"],
-        )
-
-        if uploaded_file is not None:
-            try:
-                df_bulk = pd.read_csv(uploaded_file)
-                st.write("Preview of uploaded data:")
-                st.dataframe(df_bulk.head(), width="stretch")
-
-                if df_bulk.empty:
-                    st.warning("The uploaded CSV contains no rows.")
-
-                elif st.button("Run Bulk AI Assessment"):
-                    results = []
-                    progress_bar = st.progress(0.0)
-
-                    for row_number, (_, row) in enumerate(
-                        df_bulk.iterrows(), start=1
-                    ):
-                        area = float(row.get("Area_ha", 1.5))
-                        farmer_lat = float(row.get("GPS_lat", -6.8))
-                        farmer_lon = float(row.get("GPS_lon", 39.2))
-                        loan = float(row.get("Loan_Amount", 500000))
-                        revenue = float(
-                            row.get("Expected_Revenue", 1200000)
-                        )
-                        rate = float(row.get("Interest_Rate", 15))
-
-                        input_data = pd.DataFrame(
-                            {
-                                "AgYearStart": [2023],
-                                "ReportedArea_ha_": [area],
-                                "GPS_lat": [farmer_lat],
-                                "GPS_lon": [farmer_lon],
-                                "L1_GID": [12],
-                                "L2_GID": [12],
-                                "L3_GID": [12],
-                            },
-                            columns=FEATURES,
-                        )
-
-                        probability = predict_high_yield(clf, input_data)
-
-                        # Bulk file does not yet contain itemized expenses,
-                        # so this output is an agricultural-yield indicator only.
-                        expected_profit = None
-                        decision = "REQUIRES_MANUAL_FINANCIAL_REVIEW"
-
-                        result_row = row.to_dict()
-                        result_row["AI_Probability"] = round(
-                            probability, 3
-                        )
-                        result_row["Expected_Revenue_TZS"] = round(
-                            revenue, 0
-                        )
-                        result_row["Financial_Assessment"] = (
-                            "Itemized expenses required for repayment assessment"
-                        )
-                        result_row["Decision"] = decision
-                        results.append(result_row)
-
-                        progress_bar.progress(
-                            row_number / len(df_bulk)
-                        )
-
-                    df_results = pd.DataFrame(results)
-                    st.success("✅ Bulk assessment complete!")
-                    st.dataframe(
-                        df_results,
-                        width="stretch",
-                    )
-
-                    csv_output = df_results.to_csv(
-                        index=False
-                    ).encode("utf-8")
-
-                    st.download_button(
-                        label="📥 Download Results (CSV)",
-                        data=csv_output,
-                        file_name="bulk_loan_assessment_results.csv",
-                        mime="text/csv",
-                    )
-
-            except Exception as exc:
-                st.error("Could not process the uploaded CSV file.")
-                st.exception(exc)
-
-    # ----------------------------------------------------------------
-    # TAB 3: DATABASE HISTORY
-    # ----------------------------------------------------------------
-    with tab3:
-        st.subheader("Database History")
-        st.caption("New applications include itemized farming expenses and repayment-capacity calculations. Existing records remain unchanged.")
-
+# ============================================================
+# TAB 2: BULK ASSESSMENT
+# ============================================================
+with tabs[1]:
+    st.header("Bulk Crop Assessment")
+    st.write("Upload a CSV containing the crop-yield model features. Bulk results are yield indicators only; itemized financial review is still required.")
+    st.download_button(
+        "Download CSV template",
+        data=pd.DataFrame(
+            [{
+                "AgYearStart": date.today().year,
+                "ReportedArea_ha_": 1.0,
+                "GPS_lat": -6.0,
+                "GPS_lon": 35.0,
+                "L1_GID": "Unknown",
+                "L2_GID": "Unknown",
+                "L3_GID": "Unknown",
+            }]
+        ).to_csv(index=False).encode("utf-8"),
+        file_name="agricredit_bulk_template.csv",
+        mime="text/csv",
+    )
+    uploaded_csv = st.file_uploader("Upload assessment CSV", type=["csv"], key="bulk_csv")
+    if uploaded_csv is not None:
         try:
-            df_history = database.get_all_applications()
-
-            if df_history is not None and not df_history.empty:
-                st.dataframe(
-                    df_history,
-                    width="stretch",
-                )
-
-                history_csv = df_history.to_csv(
-                    index=False
-                ).encode("utf-8")
-
+            bulk_df = pd.read_csv(uploaded_csv)
+            missing = [column for column in FEATURES if column not in bulk_df.columns]
+            if missing:
+                st.error(f"CSV is missing required columns: {', '.join(missing)}")
+            elif model is None:
+                st.error("The crop-yield model is not available. Add sample_data.csv or the trained model file.")
+            else:
+                predictions = model.predict_proba(bulk_df[FEATURES])[ :, list(model.named_steps["classifier"].classes_).index(1)]
+                output = bulk_df.copy()
+                output["prob_high_yield"] = predictions
+                output["yield_indicator"] = ["HIGH_YIELD_INDICATOR" if p >= 0.5 else "LOW_YIELD_INDICATOR" for p in predictions]
+                output["credit_status"] = "REQUIRES_MANUAL_FINANCIAL_REVIEW"
+                st.dataframe(output, use_container_width=True)
                 st.download_button(
-                    "📥 Download History as CSV",
-                    data=history_csv,
-                    file_name="agri_credit_history.csv",
+                    "Download bulk results",
+                    data=output.to_csv(index=False).encode("utf-8"),
+                    file_name="agricredit_bulk_results.csv",
                     mime="text/csv",
                 )
-            else:
-                st.info(
-                    "No loan applications found in the database yet."
-                )
-
         except Exception as exc:
-            st.error("Could not retrieve database history.")
-            st.exception(exc)
+            st.error(f"Could not process the CSV: {exc}")
 
 
-    # ----------------------------------------------------------------
-    # TAB 4: CREDIT OFFICER DASHBOARD
-    # ----------------------------------------------------------------
-    with tab4:
-        st.subheader("📊 Credit Officer Dashboard")
-        st.caption(
-            "Portfolio indicators are calculated from saved applications. "
-            "They are management summaries, not validated credit-risk predictions."
-        )
+# ============================================================
+# TAB 3: DATABASE HISTORY
+# ============================================================
+with tabs[2]:
+    st.header("Application Database History")
+    try:
+        history = safe_dataframe(database.get_all_applications())
+        if history.empty:
+            st.info("No saved applications are available yet.")
+        else:
+            st.dataframe(history, use_container_width=True, hide_index=True)
+            st.download_button(
+                "Export application history to CSV",
+                data=history.to_csv(index=False).encode("utf-8"),
+                file_name="agricredit_application_history.csv",
+                mime="text/csv",
+            )
+            excel_buffer = io.BytesIO()
+            with pd.ExcelWriter(excel_buffer, engine="openpyxl") as writer:
+                history.to_excel(writer, index=False, sheet_name="Applications")
+            st.download_button(
+                "Export application history to Excel",
+                data=excel_buffer.getvalue(),
+                file_name="agricredit_application_history.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+    except Exception as exc:
+        st.error(f"Could not load application history: {exc}")
 
-        try:
-            dashboard_df = database.get_all_applications()
 
-            if dashboard_df is None or dashboard_df.empty:
-                st.info(
-                    "There are no saved applications yet. Complete a manual "
-                    "assessment first, then return here to view the portfolio."
+# ============================================================
+# TAB 4: CREDIT OFFICER DASHBOARD
+# ============================================================
+with tabs[3]:
+    st.header("Credit Officer Dashboard")
+    try:
+        dashboard_df = safe_dataframe(database.get_all_applications())
+        if dashboard_df.empty:
+            st.info("Save applications to see portfolio statistics.")
+        else:
+            filtered = dashboard_df.copy()
+            if "decision" in filtered.columns:
+                decisions = ["All"] + sorted(filtered["decision"].dropna().astype(str).unique().tolist())
+                chosen_decision = st.selectbox("Filter by decision", decisions, key="dashboard_decision")
+                if chosen_decision != "All":
+                    filtered = filtered[filtered["decision"].astype(str) == chosen_decision]
+            if "region" in filtered.columns:
+                regions = ["All"] + sorted(filtered["region"].dropna().astype(str).unique().tolist())
+                chosen_region = st.selectbox("Filter by region", regions, key="dashboard_region")
+                if chosen_region != "All":
+                    filtered = filtered[filtered["region"].astype(str) == chosen_region]
+
+            total_apps = len(filtered)
+            approved_count = int((filtered["decision"].astype(str).str.upper() == "APPROVED").sum()) if "decision" in filtered else 0
+            rejected_count = int((filtered["decision"].astype(str).str.upper() == "REJECTED").sum()) if "decision" in filtered else 0
+            review_count = int((filtered["decision"].astype(str).str.upper() == "REVIEW").sum()) if "decision" in filtered else 0
+            amount_sum = pd.to_numeric(filtered.get("loan_amount", pd.Series(dtype=float)), errors="coerce").fillna(0).sum()
+
+            m1, m2, m3, m4, m5 = st.columns(5)
+            m1.metric("Applications", f"{total_apps:,}")
+            m2.metric("Approved", f"{approved_count:,}")
+            m3.metric("Review", f"{review_count:,}")
+            m4.metric("Rejected", f"{rejected_count:,}")
+            m5.metric("Requested loans", money(amount_sum))
+
+            chart_col1, chart_col2 = st.columns(2)
+            with chart_col1:
+                if "decision" in filtered.columns:
+                    st.subheader("Applications by decision")
+                    st.bar_chart(filtered["decision"].astype(str).value_counts())
+            with chart_col2:
+                if "region" in filtered.columns:
+                    st.subheader("Applications by region")
+                    st.bar_chart(filtered["region"].astype(str).value_counts())
+
+            if "repayment_coverage" in filtered.columns:
+                st.subheader("Repayment coverage")
+                coverage = pd.to_numeric(filtered["repayment_coverage"], errors="coerce").dropna()
+                if not coverage.empty:
+                    st.line_chart(coverage.reset_index(drop=True))
+
+            st.subheader("Filtered applications")
+            st.dataframe(filtered, use_container_width=True, hide_index=True)
+            st.download_button(
+                "Download dashboard data",
+                data=filtered.to_csv(index=False).encode("utf-8"),
+                file_name="agricredit_dashboard.csv",
+                mime="text/csv",
+            )
+    except Exception as exc:
+        st.error(f"Could not build dashboard: {exc}")
+
+
+# ============================================================
+# TAB 5: FARMER REGISTRATION
+# ============================================================
+with tabs[4]:
+    st.header("Farmer Registration")
+    st.write("Register each farmer once. The farmer profile can then be linked to an approved loan application.")
+    with st.form("farmer_registration_form"):
+        f1, f2 = st.columns(2)
+        with f1:
+            farmer_code = st.text_input("Farmer ID / Code", placeholder="e.g. DOD-0001")
+            full_name = st.text_input("Full name")
+            phone = st.text_input("Phone number")
+        with f2:
+            village = st.text_input("Village")
+            farmer_region = st.text_input("Region")
+        register_farmer = st.form_submit_button("Register farmer", use_container_width=True)
+
+    if register_farmer:
+        if not farmer_code.strip() or not full_name.strip():
+            st.error("Farmer ID/code and full name are required.")
+        else:
+            try:
+                farmer_id = database.create_farmer(
+                    farmer_code=farmer_code.strip(),
+                    full_name=full_name.strip(),
+                    phone=phone.strip() or None,
+                    village=village.strip() or None,
+                    region=farmer_region.strip() or None,
                 )
+                st.success(f"Farmer registered successfully. Farmer database ID: {farmer_id}")
+            except Exception as exc:
+                st.error(f"Could not register farmer. Check that the farmer code is unique. Details: {exc}")
+
+    st.subheader("Registered farmers")
+    try:
+        farmers_df = safe_dataframe(database.get_all_farmers())
+        if farmers_df.empty:
+            st.info("No farmer profiles have been registered yet.")
+        else:
+            st.dataframe(farmers_df, use_container_width=True, hide_index=True)
+            st.download_button(
+                "Download farmer list",
+                data=farmers_df.to_csv(index=False).encode("utf-8"),
+                file_name="agricredit_farmers.csv",
+                mime="text/csv",
+            )
+    except Exception as exc:
+        st.error(f"Could not load farmers: {exc}")
+
+
+# ============================================================
+# TAB 6: LOAN CREATION
+# ============================================================
+with tabs[5]:
+    st.header("Create Loan Account")
+    st.warning("Only applications with the decision APPROVED can be converted into active loans. REVIEW applications must first be formally approved by an authorized officer.")
+
+    try:
+        applications_df = safe_dataframe(database.get_all_applications())
+        farmers_df = safe_dataframe(database.get_all_farmers())
+        loans_df = safe_dataframe(database.get_all_loans())
+
+        if applications_df.empty:
+            st.info("There are no applications yet.")
+        elif farmers_df.empty:
+            st.info("Register a farmer before creating a loan.")
+        else:
+            if "decision" not in applications_df.columns or "id" not in applications_df.columns:
+                st.error("Application data must include id and decision columns.")
             else:
-                df_dash = dashboard_df.copy()
+                approved = applications_df[
+                    applications_df["decision"].astype(str).str.upper() == "APPROVED"
+                ].copy()
+                already_linked = set()
+                if not loans_df.empty and "application_id" in loans_df.columns:
+                    already_linked = set(pd.to_numeric(loans_df["application_id"], errors="coerce").dropna().astype(int))
+                approved = approved[~pd.to_numeric(approved["id"], errors="coerce").isin(already_linked)]
 
-                # Normalize values for safe filtering and aggregation.
-                for col in [
-                    "loan_amount", "expected_revenue", "total_expenses",
-                    "net_farm_income", "estimated_repayment",
-                    "repayment_coverage", "prob_high_yield", "area_ha",
-                ]:
-                    if col in df_dash.columns:
-                        df_dash[col] = pd.to_numeric(
-                            df_dash[col], errors="coerce"
-                        )
-
-                df_dash["decision"] = (
-                    df_dash["decision"].fillna("UNKNOWN").astype(str).str.upper()
-                )
-                df_dash["region"] = (
-                    df_dash["region"].fillna("Unknown").astype(str)
-                )
-
-                # Filters apply to every metric, chart, table, and export below.
-                filter_col1, filter_col2 = st.columns(2)
-                with filter_col1:
-                    region_options = ["All regions"] + sorted(
-                        df_dash["region"].dropna().unique().tolist()
+                if approved.empty:
+                    st.info("No unused APPROVED applications are available for loan creation.")
+                else:
+                    app_ids = approved["id"].astype(int).tolist()
+                    app_lookup = approved.set_index(approved["id"].astype(int)).to_dict("index")
+                    selected_app_id = st.selectbox(
+                        "Select approved application",
+                        app_ids,
+                        format_func=lambda app_id: (
+                            f"Application #{app_id} | "
+                            f"{app_lookup[app_id].get('region', 'Unknown region')} | "
+                            f"{money(app_lookup[app_id].get('loan_amount', 0))}"
+                        ),
                     )
-                    selected_region = st.selectbox(
-                        "Filter by region",
-                        region_options,
-                        key="dashboard_region_filter",
+                    selected_app = app_lookup[selected_app_id]
+                    st.write(
+                        f"**Approved principal:** {money(selected_app.get('loan_amount', 0))}  |  "
+                        f"**Interest rate:** {float(selected_app.get('interest_rate', 0)):.2f}%"
                     )
-                with filter_col2:
-                    decision_options = ["All decisions"] + sorted(
-                        df_dash["decision"].dropna().unique().tolist()
-                    )
-                    selected_decision = st.selectbox(
-                        "Filter by decision",
-                        decision_options,
-                        key="dashboard_decision_filter",
+                    farmer_options = farmers_df.to_dict("records")
+                    farmer_ids = [int(row["id"]) for row in farmer_options]
+                    farmer_lookup = {int(row["id"]): row for row in farmer_options}
+                    selected_farmer_id = st.selectbox(
+                        "Link loan to farmer",
+                        farmer_ids,
+                        format_func=lambda farmer_id: (
+                            f"{farmer_lookup[farmer_id].get('farmer_code', '')} — "
+                            f"{farmer_lookup[farmer_id].get('full_name', '')}"
+                        ),
                     )
 
-                filtered = df_dash.copy()
-                if selected_region != "All regions":
-                    filtered = filtered[
-                        filtered["region"] == selected_region
-                    ]
-                if selected_decision != "All decisions":
-                    filtered = filtered[
-                        filtered["decision"] == selected_decision
-                    ]
+                    plan = st.selectbox(
+                        "Repayment plan",
+                        ["Monthly", "Quarterly", "After harvest", "Custom"],
+                    )
+                    start_date = st.date_input("Loan start date", value=date.today())
+                    total_repayment = float(selected_app.get("estimated_repayment", 0) or 0)
+                    if total_repayment <= 0:
+                        principal_preview = float(selected_app.get("loan_amount", 0) or 0)
+                        rate_preview = float(selected_app.get("interest_rate", 0) or 0)
+                        total_repayment = principal_preview * (1 + rate_preview / 100)
 
-                total_apps = len(filtered)
-                total_requested = filtered["loan_amount"].fillna(0).sum()
-                average_loan = (
-                    filtered["loan_amount"].mean()
-                    if total_apps else 0
-                )
-                review_count = int(
-                    filtered["decision"].isin(
-                        ["REVIEW", "REQUIRES_MANUAL_FINANCIAL_REVIEW"]
-                    ).sum()
-                )
-                approved_count = int(
-                    filtered["decision"].isin(
-                        ["APPROVED", "PRELIMINARY PASS"]
-                    ).sum()
-                )
-                rejected_count = int(
-                    (filtered["decision"] == "REJECTED").sum()
-                )
+                    st.metric("Total scheduled repayment", money(total_repayment))
+                    st.caption("This prototype uses the simple-interest repayment total stored on the approved application.")
 
-                st.markdown("#### Portfolio overview")
-                k1, k2, k3, k4 = st.columns(4)
-                k1.metric("Applications", f"{total_apps:,}")
-                k2.metric("Loan amount requested", f"TZS {total_requested:,.0f}")
-                k3.metric("Average loan", f"TZS {average_loan:,.0f}")
-                k4.metric("Needs review", f"{review_count:,}")
+                    installments = []
+                    if plan in ["Monthly", "Quarterly"]:
+                        count = st.number_input("Number of installments", min_value=1, max_value=36, value=6, step=1)
+                        interval = 1 if plan == "Monthly" else 3
+                        base_amount = round(total_repayment / int(count), 2)
+                        for index in range(int(count)):
+                            due = add_months(start_date, interval * (index + 1))
+                            amount = round(total_repayment - base_amount * (int(count) - 1), 2) if index == int(count) - 1 else base_amount
+                            installments.append({"due_date": due, "amount_due": amount})
+                    elif plan == "After harvest":
+                        harvest_date = st.date_input("Expected harvest repayment date", value=add_months(start_date, 6))
+                        installments = [{"due_date": harvest_date, "amount_due": round(total_repayment, 2)}]
+                    else:
+                        custom_count = st.number_input("Number of custom installments", min_value=1, max_value=36, value=3, step=1)
+                        default_amount = round(total_repayment / int(custom_count), 2)
+                        st.caption("Enter each due date and amount. The total must equal the total scheduled repayment.")
+                        for index in range(int(custom_count)):
+                            st.markdown(f"**Installment {index + 1}**")
+                            dcol, acol = st.columns(2)
+                            with dcol:
+                                due_date = st.date_input(
+                                    f"Due date {index + 1}",
+                                    value=add_months(start_date, index + 1),
+                                    key=f"custom_due_{index}",
+                                )
+                            with acol:
+                                default_for_row = round(total_repayment - default_amount * (int(custom_count) - 1), 2) if index == int(custom_count) - 1 else default_amount
+                                amount_due = st.number_input(
+                                    f"Amount due {index + 1} (TZS)",
+                                    min_value=0.01,
+                                    value=max(0.01, default_for_row),
+                                    step=1000.0,
+                                    key=f"custom_amount_{index}",
+                                )
+                            installments.append({"due_date": due_date, "amount_due": float(amount_due)})
 
-                k5, k6, k7 = st.columns(3)
-                k5.metric("Preliminary approvals", f"{approved_count:,}")
-                k6.metric("Rejected", f"{rejected_count:,}")
-                k7.metric(
-                    "Average repayment coverage",
-                    (
-                        f"{filtered['repayment_coverage'].dropna().mean():.2f}x"
-                        if filtered["repayment_coverage"].notna().any()
-                        else "N/A"
+                    schedule_total = sum(float(item["amount_due"]) for item in installments)
+                    st.write(f"**Schedule total:** {money(schedule_total)}")
+                    create_loan_button = st.button("Create active loan", type="primary", use_container_width=True)
+
+                    if create_loan_button:
+                        if any(item["due_date"] < start_date for item in installments):
+                            st.error("Every repayment due date must be on or after the loan start date.")
+                        elif any(float(item["amount_due"]) <= 0 for item in installments):
+                            st.error("Every installment amount must be greater than zero.")
+                        elif abs(schedule_total - total_repayment) > 0.02:
+                            st.error("The installment amounts must add up to the total scheduled repayment.")
+                        elif len({item["due_date"] for item in installments}) != len(installments):
+                            st.error("Each installment must have a different due date.")
+                        else:
+                            try:
+                                loan_id = database.create_loan(
+                                    application_id=int(selected_app_id),
+                                    farmer_id=int(selected_farmer_id),
+                                    principal=float(selected_app.get("loan_amount", 0)),
+                                    interest_rate=float(selected_app.get("interest_rate", 0)),
+                                    repayment_plan=plan,
+                                    start_date=start_date,
+                                    installments=installments,
+                                )
+                                st.success(f"Loan account created successfully. Loan ID: {loan_id}")
+                            except Exception as exc:
+                                st.error(f"Could not create loan: {exc}")
+    except Exception as exc:
+        st.error(f"Could not load information needed for loan creation: {exc}")
+
+
+# ============================================================
+# TAB 7: REPAYMENTS
+# ============================================================
+with tabs[6]:
+    st.header("Record Loan Repayment")
+    try:
+        loans_df = safe_dataframe(database.get_all_loans())
+        if loans_df.empty:
+            st.info("No loan accounts are available yet.")
+        else:
+            active_loans = loans_df.copy()
+            if "status" in active_loans.columns:
+                active_loans = active_loans[active_loans["status"].astype(str).str.upper() != "PAID"]
+
+            if active_loans.empty:
+                st.success("There are no outstanding loans.")
+            else:
+                loan_records = active_loans.to_dict("records")
+                loan_ids = [int(row["id"]) for row in loan_records]
+                loan_lookup = {int(row["id"]): row for row in loan_records}
+                selected_loan_id = st.selectbox(
+                    "Select loan account",
+                    loan_ids,
+                    format_func=lambda loan_id: (
+                        f"Loan #{loan_id} | {loan_lookup[loan_id].get('farmer_name', 'Farmer')} | "
+                        f"Outstanding {money(loan_lookup[loan_id].get('outstanding_balance', 0))}"
                     ),
                 )
+                selected_loan = loan_lookup[selected_loan_id]
+                st.metric("Outstanding balance", money(selected_loan.get("outstanding_balance", 0)))
 
-                st.divider()
-                chart_col1, chart_col2 = st.columns(2)
-
-                with chart_col1:
-                    st.markdown("#### Applications by decision")
-                    decision_counts = (
-                        filtered["decision"].value_counts()
-                        .rename_axis("Decision")
-                        .reset_index(name="Applications")
-                    )
-                    if not decision_counts.empty:
-                        st.bar_chart(
-                            decision_counts.set_index("Decision"),
-                            y="Applications",
-                        )
-                    else:
-                        st.info("No decision data for these filters.")
-
-                with chart_col2:
-                    st.markdown("#### Applications by region")
-                    region_counts = (
-                        filtered["region"].value_counts()
-                        .rename_axis("Region")
-                        .reset_index(name="Applications")
-                    )
-                    if not region_counts.empty:
-                        st.bar_chart(
-                            region_counts.set_index("Region"),
-                            y="Applications",
-                        )
-                    else:
-                        st.info("No regional data for these filters.")
-
-                st.markdown("#### Repayment coverage distribution")
-                coverage_data = filtered[
-                    ["repayment_coverage"]
-                ].dropna()
-                if not coverage_data.empty:
-                    st.caption(
-                        "Coverage below 1.00x means recorded net farm income "
-                        "is below the estimated repayment. Coverage is only "
-                        "meaningful when both values use the same time period."
-                    )
-                    st.bar_chart(coverage_data.reset_index(drop=True))
+                schedule_df = safe_dataframe(database.get_loan_schedule(int(selected_loan_id)))
+                st.subheader("Repayment schedule")
+                if not schedule_df.empty:
+                    st.dataframe(schedule_df, use_container_width=True, hide_index=True)
                 else:
-                    st.info(
-                        "Repayment coverage is not available for the selected records."
+                    st.info("No repayment schedule rows were returned for this loan.")
+
+                with st.form("record_payment_form"):
+                    payment_amount = st.number_input(
+                        "Payment amount (TZS)",
+                        min_value=0.01,
+                        value=max(0.01, min(10000.0, float(selected_loan.get("outstanding_balance", 0) or 0))),
+                        step=1000.0,
                     )
+                    payment_date = st.date_input("Payment date", value=date.today())
+                    payment_reference = st.text_input("Payment reference (optional)")
+                    payment_notes = st.text_area("Notes (optional)")
+                    record_payment_button = st.form_submit_button("Record payment", use_container_width=True)
 
-                st.divider()
-                st.markdown("#### Application portfolio")
-                searchable = filtered.copy()
-                search_text = st.text_input(
-                    "Search by region, decision, or application ID",
-                    key="dashboard_search",
-                )
-                if search_text.strip():
-                    term = search_text.strip().lower()
-                    mask = (
-                        searchable.astype(str)
-                        .apply(lambda col: col.str.lower().str.contains(term, na=False))
-                        .any(axis=1)
-                    )
-                    searchable = searchable[mask]
-
-                st.dataframe(searchable, width="stretch", hide_index=True)
-
-                # Prepare Excel workbook in memory.
-                excel_buffer = BytesIO()
-                try:
-                    with pd.ExcelWriter(
-                        excel_buffer, engine="openpyxl"
-                    ) as writer:
-                        filtered.to_excel(
-                            writer, sheet_name="Applications", index=False
+                if record_payment_button:
+                    try:
+                        payment_id = database.record_payment(
+                            loan_id=int(selected_loan_id),
+                            amount=float(payment_amount),
+                            payment_date=payment_date,
+                            reference=payment_reference.strip() or None,
+                            notes=payment_notes.strip() or None,
+                            recorded_by=st.session_state.username,
                         )
-                        summary = pd.DataFrame(
-                            {
-                                "Metric": [
-                                    "Applications",
-                                    "Loan amount requested (TZS)",
-                                    "Average loan (TZS)",
-                                    "Preliminary approvals",
-                                    "Needs review",
-                                    "Rejected",
-                                    "Average repayment coverage (x)",
-                                ],
-                                "Value": [
-                                    total_apps,
-                                    total_requested,
-                                    average_loan,
-                                    approved_count,
-                                    review_count,
-                                    rejected_count,
-                                    (
-                                        filtered["repayment_coverage"].dropna().mean()
-                                        if filtered["repayment_coverage"].notna().any()
-                                        else None
-                                    ),
-                                ],
-                            }
-                        )
-                        summary.to_excel(
-                            writer, sheet_name="Summary", index=False
-                        )
-                    st.download_button(
-                        "📥 Download filtered portfolio (Excel)",
-                        data=excel_buffer.getvalue(),
-                        file_name="agricredit_portfolio_report.xlsx",
-                        mime=(
-                            "application/vnd.openxmlformats-officedocument."
-                            "spreadsheetml.sheet"
-                        ),
-                        key="dashboard_excel_download",
-                    )
-                except ImportError:
-                    st.warning(
-                        "Excel export needs openpyxl. Add `openpyxl` to requirements.txt "
-                        "and redeploy."
-                    )
+                        database.refresh_loan_statuses()
+                        st.success(f"Payment recorded successfully. Payment ID: {payment_id}")
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Could not record payment: {exc}")
+    except Exception as exc:
+        st.error(f"Could not load loan repayment details: {exc}")
 
-                # Build a compact PDF summary using ReportLab.
-                try:
-                    from reportlab.lib import colors
-                    from reportlab.lib.pagesizes import A4, landscape
-                    from reportlab.lib.styles import getSampleStyleSheet
-                    from reportlab.platypus import (
-                        SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
-                    )
 
-                    pdf_buffer = BytesIO()
-                    pdf_doc = SimpleDocTemplate(
-                        pdf_buffer,
-                        pagesize=landscape(A4),
-                        rightMargin=28,
-                        leftMargin=28,
-                        topMargin=28,
-                        bottomMargin=28,
-                    )
-                    styles = getSampleStyleSheet()
-                    story = [
-                        Paragraph("AgriCredit Pro — Portfolio Report", styles["Title"]),
-                        Spacer(1, 12),
-                        Paragraph(
-                            f"Applications included: {total_apps:,}",
-                            styles["Normal"],
-                        ),
-                        Spacer(1, 10),
-                    ]
-                    pdf_rows = [[
-                        "ID", "Date", "Region", "Loan (TZS)",
-                        "Net income (TZS)", "Repayment (TZS)",
-                        "Coverage", "Decision"
-                    ]]
-                    for _, record in filtered.head(500).iterrows():
-                        coverage = record.get("repayment_coverage")
-                        pdf_rows.append([
-                            str(record.get("id", "")),
-                            str(record.get("date", ""))[:19],
-                            str(record.get("region", ""))[:18],
-                            f"{record.get('loan_amount', 0) or 0:,.0f}",
-                            f"{record.get('net_farm_income', 0) or 0:,.0f}",
-                            f"{record.get('estimated_repayment', 0) or 0:,.0f}",
-                            f"{coverage:.2f}x" if pd.notna(coverage) else "N/A",
-                            str(record.get("decision", ""))[:24],
-                        ])
-                    pdf_table = Table(
-                        pdf_rows,
-                        repeatRows=1,
-                        colWidths=[35, 85, 75, 85, 95, 95, 55, 125],
-                    )
-                    pdf_table.setStyle(TableStyle([
-                        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#263746")),
-                        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                        ("GRID", (0, 0), (-1, -1), 0.35, colors.grey),
-                        ("FONTSIZE", (0, 0), (-1, -1), 7),
-                        ("ROWBACKGROUNDS", (0, 1), (-1, -1),
-                         [colors.white, colors.HexColor("#EEF2F5")]),
-                        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                        ("TOPPADDING", (0, 0), (-1, -1), 5),
-                        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-                    ]))
-                    story.append(pdf_table)
-                    if len(filtered) > 500:
-                        story.extend([
-                            Spacer(1, 8),
-                            Paragraph(
-                                "PDF table limited to the first 500 filtered records. "
-                                "Use Excel for the complete filtered portfolio.",
-                                styles["Italic"],
-                            ),
-                        ])
-                    story.extend([
-                        Spacer(1, 12),
-                        Paragraph(
-                            "Note: Decisions shown are preliminary rule-based "
-                            "affordability outcomes, not validated credit-risk predictions.",
-                            styles["Italic"],
-                        ),
-                    ])
-                    pdf_doc.build(story)
-                    st.download_button(
-                        "📄 Download filtered portfolio (PDF)",
-                        data=pdf_buffer.getvalue(),
-                        file_name="agricredit_portfolio_report.pdf",
-                        mime="application/pdf",
-                        key="dashboard_pdf_download",
-                    )
-                except ImportError:
-                    st.warning(
-                        "PDF export needs reportlab. Add `reportlab` to requirements.txt "
-                        "and redeploy."
-                    )
+# ============================================================
+# TAB 8: LOAN PORTFOLIO
+# ============================================================
+with tabs[7]:
+    st.header("Loan Portfolio")
+    try:
+        portfolio_df = safe_dataframe(database.get_all_loans())
+        if portfolio_df.empty:
+            st.info("No loans have been created yet.")
+        else:
+            database.refresh_loan_statuses()
+            portfolio_df = safe_dataframe(database.get_all_loans())
+            principal_total = pd.to_numeric(portfolio_df.get("principal", pd.Series(dtype=float)), errors="coerce").fillna(0).sum()
+            paid_total = pd.to_numeric(portfolio_df.get("amount_paid", pd.Series(dtype=float)), errors="coerce").fillna(0).sum()
+            outstanding_total = pd.to_numeric(portfolio_df.get("outstanding_balance", pd.Series(dtype=float)), errors="coerce").fillna(0).sum()
+            active_count = int((portfolio_df.get("status", pd.Series(dtype=str)).astype(str).str.upper() == "ACTIVE").sum())
 
-        except Exception as exc:
-            st.error("Could not load the credit officer dashboard.")
-            st.exception(exc)
+            p1, p2, p3, p4 = st.columns(4)
+            p1.metric("Loan accounts", f"{len(portfolio_df):,}")
+            p2.metric("Active loans", f"{active_count:,}")
+            p3.metric("Total collected", money(paid_total))
+            p4.metric("Outstanding balance", money(outstanding_total))
 
+            st.subheader("Loan account register")
+            st.dataframe(portfolio_df, use_container_width=True, hide_index=True)
+            st.download_button(
+                "Export loan portfolio",
+                data=portfolio_df.to_csv(index=False).encode("utf-8"),
+                file_name="agricredit_loan_portfolio.csv",
+                mime="text/csv",
+            )
+    except Exception as exc:
+        st.error(f"Could not load loan portfolio: {exc}")
+
+
+# ============================================================
+# TAB 9: PAYMENT HISTORY
+# ============================================================
+with tabs[8]:
+    st.header("Payment History")
+    try:
+        payments_df = safe_dataframe(database.get_loan_payments())
+        if payments_df.empty:
+            st.info("No repayment transactions have been recorded yet.")
+        else:
+            st.dataframe(payments_df, use_container_width=True, hide_index=True)
+            st.download_button(
+                "Export payment history",
+                data=payments_df.to_csv(index=False).encode("utf-8"),
+                file_name="agricredit_payment_history.csv",
+                mime="text/csv",
+            )
+    except Exception as exc:
+        st.error(f"Could not load payment history: {exc}")
+
+
+st.divider()
+st.caption(
+    "AgriCredit Pro is a decision-support prototype. Verify farmer information, "
+    "cash-flow assumptions, repayment schedules, and all officer decisions before "
+    "issuing credit. Demo login credentials are not suitable for production."
+)
