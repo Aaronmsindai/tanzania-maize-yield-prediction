@@ -307,7 +307,7 @@ with tabs[0]:
                 "interest_rate": interest_rate,
                 "prob_high_yield": probability,
                 "decision": decision,
-                "seeds_cost":seed_cost,
+                "seeds_cost": seed_cost,
                 "fertilizer_cost": fertilizer_cost,
                 "pesticide_cost": pesticide_cost,
                 "labour_cost": labour_cost,
@@ -692,11 +692,11 @@ with tabs[6]:
                 st.success("There are no outstanding loans.")
             else:
                 loan_records = active_loans.to_dict("records")
-loan_ids = [int(row["loan_id"]) for row in loan_records]
-loan_lookup = {
-    int(row["loan_id"]): row
-    for row in loan_records
-}
+                loan_ids = [int(row["loan_id"]) for row in loan_records]
+                loan_lookup = {
+                    int(row["loan_id"]): row
+                    for row in loan_records
+                }
                 selected_loan_id = st.selectbox(
                     "Select loan account",
                     loan_ids,
