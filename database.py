@@ -600,3 +600,52 @@ def refresh_loan_statuses():
                     AND s.amount_paid < s.amount_due
               )
         """))
+
+
+def get_loan_risk_snapshot():
+    """Return operational early-warning indicators without changing loan data.
+
+    This is a rule-based monitoring view, not a prediction of default.
+    """
+    init_db()
+    with engine.connect() as conn:
+        return pd.read_sql_query(text("""
+            SELECT
+                l.id AS loan_id,
+                l.application_id,
+                f.farmer_code,
+                f.full_name,
+                f.phone,
+                f.village,
+                f.region,
+                l.principal,
+                l.total_repayment,
+                l.status AS loan_status,
+                l.start_date,
+                COALESCE(SUM(s.amount_paid), 0) AS total_paid,
+                GREATEST(l.total_repayment - COALESCE(SUM(s.amount_paid), 0), 0) AS outstanding_balance,
+                COALESCE(SUM(
+                    CASE WHEN s.due_date < CURRENT_DATE AND s.amount_paid < s.amount_due
+                         THEN s.amount_due - s.amount_paid ELSE 0 END
+                ), 0) AS overdue_amount,
+                COUNT(*) FILTER (
+                    WHERE s.due_date < CURRENT_DATE AND s.amount_paid < s.amount_due
+                ) AS overdue_installments,
+                MAX(CURRENT_DATE - s.due_date) FILTER (
+                    WHERE s.due_date < CURRENT_DATE AND s.amount_paid < s.amount_due
+                ) AS max_days_overdue,
+                MIN(s.due_date) FILTER (
+                    WHERE s.due_date >= CURRENT_DATE AND s.amount_paid < s.amount_due
+                ) AS next_due_date,
+                COALESCE(SUM(
+                    CASE WHEN s.due_date >= CURRENT_DATE
+                               AND s.due_date <= CURRENT_DATE + 7
+                               AND s.amount_paid < s.amount_due
+                         THEN s.amount_due - s.amount_paid ELSE 0 END
+                ), 0) AS due_next_7_days
+            FROM public.loans l
+            JOIN public.farmers f ON f.id = l.farmer_id
+            LEFT JOIN public.repayment_schedule s ON s.loan_id = l.id
+            GROUP BY l.id, f.id
+            ORDER BY overdue_amount DESC, next_due_date NULLS LAST, l.id DESC
+        """), conn)
