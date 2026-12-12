@@ -425,6 +425,36 @@ def get_all_loans():
         """), conn)
 
 
+def get_portfolio_schedule():
+    """Return all installment rows with farmer and loan details for reporting."""
+    init_db()
+    with engine.connect() as conn:
+        return pd.read_sql_query(text("""
+            SELECT
+                s.id AS schedule_id,
+                s.loan_id,
+                s.installment_no,
+                s.due_date,
+                s.amount_due,
+                s.amount_paid,
+                GREATEST(s.amount_due - s.amount_paid, 0) AS remaining,
+                CASE
+                    WHEN s.amount_paid >= s.amount_due THEN 'PAID'
+                    WHEN s.due_date < CURRENT_DATE THEN 'OVERDUE'
+                    WHEN s.amount_paid > 0 THEN 'PARTIALLY PAID'
+                    ELSE 'PENDING'
+                END AS current_status,
+                f.farmer_code,
+                f.full_name,
+                f.region,
+                l.status AS loan_status
+            FROM public.repayment_schedule s
+            JOIN public.loans l ON l.id = s.loan_id
+            JOIN public.farmers f ON f.id = l.farmer_id
+            ORDER BY s.due_date, s.loan_id, s.installment_no
+        """), conn)
+
+
 def get_loan_schedule(loan_id):
     init_db()
     with engine.connect() as conn:
