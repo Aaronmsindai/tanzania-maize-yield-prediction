@@ -218,6 +218,7 @@ tabs = st.tabs(
         "Repayments",
         "Loan Portfolio",
         "Payment History",
+        "Risk & Early Warnings",
     ]
 )
 
@@ -987,3 +988,124 @@ st.caption(
     "cash-flow assumptions, repayment schedules, and all officer decisions before "
     "issuing credit. Demo login credentials are not suitable for production."
 )
+
+
+# ============================================================
+# TAB 10: RISK & EARLY WARNINGS — PHASE 7
+# ============================================================
+with tabs[9]:
+    st.header("Loan Risk & Early-Warning Monitor")
+    st.caption("Rule-based operational alerts from repayment schedules and recorded payments. These indicators are not a machine-learning default prediction or a probability of repayment.")
+    try:
+        risk_df = safe_dataframe(database.get_loan_risk_snapshot())
+        if risk_df.empty:
+            st.info("No loans are available for risk monitoring yet.")
+        else:
+            risk_df = risk_df.copy()
+            numeric_columns = [
+                "principal", "total_repayment", "total_paid",
+                "outstanding_balance", "overdue_amount",
+                "overdue_installments", "max_days_overdue", "due_next_7_days",
+            ]
+            for column in numeric_columns:
+                if column in risk_df.columns:
+                    risk_df[column] = pd.to_numeric(risk_df[column], errors="coerce").fillna(0)
+
+            risk_df["next_due_date"] = pd.to_datetime(risk_df["next_due_date"], errors="coerce")
+            risk_df["risk_level"] = "ON TRACK"
+            risk_df["risk_reason"] = "No overdue balance; no installment due within the next 7 days."
+            overdue_mask = risk_df["overdue_amount"] > 0.01
+            due_soon_mask = (~overdue_mask) & (risk_df["due_next_7_days"] > 0.01)
+            risk_df.loc[due_soon_mask, "risk_level"] = "WATCH"
+            risk_df.loc[due_soon_mask, "risk_reason"] = "An unpaid installment is due within 7 days."
+            risk_df.loc[overdue_mask, "risk_level"] = "HIGH"
+            risk_df.loc[overdue_mask, "risk_reason"] = risk_df.loc[overdue_mask].apply(
+                lambda row: (
+                    f"{int(row['overdue_installments'])} overdue installment(s); "
+                    f"{int(row['max_days_overdue'])} day(s) late."
+                ), axis=1
+            )
+            risk_df.loc[risk_df["loan_status"].astype(str).str.upper().isin(["PAID", "COMPLETED"]), "risk_level"] = "CLOSED"
+            risk_df.loc[risk_df["loan_status"].astype(str).str.upper().isin(["PAID", "COMPLETED"]), "risk_reason"] = "Loan is fully repaid."
+
+            st.subheader("Portfolio alert summary")
+            high_count = int((risk_df["risk_level"] == "HIGH").sum())
+            watch_count = int((risk_df["risk_level"] == "WATCH").sum())
+            on_track_count = int((risk_df["risk_level"] == "ON TRACK").sum())
+            total_overdue = float(risk_df["overdue_amount"].sum())
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("High-risk loans", f"{high_count:,}")
+            m2.metric("Watch-list loans", f"{watch_count:,}")
+            m3.metric("On-track loans", f"{on_track_count:,}")
+            m4.metric("Total overdue amount", money(total_overdue))
+
+            if high_count:
+                st.error(f"{high_count} loan(s) have unpaid installments past their due dates. Prioritize follow-up with the responsible credit officers.")
+            elif watch_count:
+                st.warning(f"{watch_count} loan(s) have installments due within the next 7 days. Consider a reminder before the due date.")
+            else:
+                st.success("No active overdue or 7-day due-date alerts were identified.")
+
+            st.subheader("Filter the monitoring list")
+            fc1, fc2 = st.columns(2)
+            risk_options = ["All"] + [x for x in ["HIGH", "WATCH", "ON TRACK", "CLOSED"] if x in risk_df["risk_level"].unique()]
+            region_options = ["All"] + sorted(risk_df["region"].fillna("Unknown").astype(str).unique().tolist())
+            chosen_risk = fc1.selectbox("Alert level", risk_options, key="p7_risk_level")
+            chosen_region = fc2.selectbox("Region", region_options, key="p7_region")
+            filtered_risk = risk_df.copy()
+            if chosen_risk != "All":
+                filtered_risk = filtered_risk[filtered_risk["risk_level"] == chosen_risk]
+            if chosen_region != "All":
+                filtered_risk = filtered_risk[filtered_risk["region"].fillna("Unknown").astype(str) == chosen_region]
+
+            st.subheader("Loan-level early warnings")
+            display_columns = [
+                "loan_id", "farmer_code", "full_name", "phone", "region",
+                "principal", "total_repayment", "total_paid", "outstanding_balance",
+                "overdue_amount", "overdue_installments", "max_days_overdue",
+                "next_due_date", "due_next_7_days", "risk_level", "risk_reason",
+            ]
+            display_columns = [c for c in display_columns if c in filtered_risk.columns]
+            display_risk = filtered_risk[display_columns].copy()
+            if "next_due_date" in display_risk.columns:
+                display_risk["next_due_date"] = display_risk["next_due_date"].dt.strftime("%Y-%m-%d")
+            st.dataframe(display_risk, use_container_width=True, hide_index=True)
+
+            st.subheader("Where follow-up is needed")
+            chart_df = risk_df[risk_df["risk_level"].isin(["HIGH", "WATCH"])].copy()
+            if chart_df.empty:
+                st.info("There are no loans currently on the follow-up list.")
+            else:
+                chart_df["alert_amount"] = chart_df["overdue_amount"] + chart_df["due_next_7_days"]
+                chart_df["farmer_loan"] = chart_df.apply(lambda row: f"#{int(row['loan_id'])} — {row['full_name']}", axis=1)
+                st.bar_chart(chart_df.set_index("farmer_loan")["alert_amount"])
+
+            csv_data = display_risk.to_csv(index=False).encode("utf-8")
+            st.download_button(
+                "Download early-warning report (CSV)",
+                data=csv_data,
+                file_name="agricredit_early_warning_report.csv",
+                mime="text/csv",
+            )
+            excel_buffer = io.BytesIO()
+            excel_risk = display_risk.copy()
+            for column in excel_risk.columns:
+                if isinstance(excel_risk[column].dtype, pd.DatetimeTZDtype):
+                    excel_risk[column] = excel_risk[column].dt.tz_convert("UTC").dt.tz_localize(None)
+            with pd.ExcelWriter(excel_buffer, engine="openpyxl") as writer:
+                excel_risk.to_excel(writer, index=False, sheet_name="Early Warnings")
+                risk_summary = risk_df.groupby("risk_level", dropna=False).agg(
+                    loans=("loan_id", "count"),
+                    overdue_amount=("overdue_amount", "sum"),
+                    due_next_7_days=("due_next_7_days", "sum"),
+                ).reset_index()
+                risk_summary.to_excel(writer, index=False, sheet_name="Alert Summary")
+            st.download_button(
+                "Download early-warning report (Excel)",
+                data=excel_buffer.getvalue(),
+                file_name="agricredit_early_warning_report.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+            st.caption("Alert definitions: HIGH = any unpaid installment past due; WATCH = no overdue balance but an unpaid installment is due within 7 days; ON TRACK = neither condition applies; CLOSED = loan marked PAID or COMPLETED. Recheck actual borrower circumstances before taking lending or collection action.")
+    except Exception as exc:
+        st.error(f"Could not load the risk and early-warning monitor: {exc}")
