@@ -649,3 +649,84 @@ def get_loan_risk_snapshot():
             GROUP BY l.id, f.id
             ORDER BY overdue_amount DESC, next_due_date NULLS LAST, l.id DESC
         """), conn)
+
+
+def get_farmer_credit_intelligence():
+    """Read-only farmer and loan aggregates for transparent credit review.
+
+    Historical payment timing is not inferred: the legacy payment schema does
+    not reliably allocate every payment to each installment. The result uses
+    recorded amounts, current schedule arrears, and closed-loan status only.
+    """
+    init_db()
+    with engine.connect() as conn:
+        return pd.read_sql_query(text("""
+            WITH loan_totals AS (
+                SELECT
+                    l.id AS loan_id,
+                    l.farmer_id,
+                    l.principal,
+                    l.total_repayment,
+                    l.status AS loan_status,
+                    COALESCE(SUM(s.amount_due), 0) AS scheduled_amount,
+                    COALESCE(SUM(s.amount_paid), 0) AS schedule_paid,
+                    COALESCE(SUM(
+                        CASE WHEN s.due_date < CURRENT_DATE
+                                  AND s.amount_paid < s.amount_due
+                             THEN s.amount_due - s.amount_paid ELSE 0 END
+                    ), 0) AS overdue_amount,
+                    COUNT(s.id) AS installment_count,
+                    COUNT(s.id) FILTER (
+                        WHERE s.amount_paid >= s.amount_due
+                    ) AS settled_installments,
+                    COUNT(s.id) FILTER (
+                        WHERE s.due_date < CURRENT_DATE
+                          AND s.amount_paid < s.amount_due
+                    ) AS overdue_installments
+                FROM public.loans l
+                LEFT JOIN public.repayment_schedule s ON s.loan_id = l.id
+                GROUP BY l.id
+            )
+            SELECT
+                f.id AS farmer_id,
+                f.farmer_code,
+                f.full_name,
+                f.phone,
+                f.village,
+                f.region,
+                f.created_at AS farmer_since,
+                COUNT(lt.loan_id) AS total_loans,
+                COUNT(lt.loan_id) FILTER (
+                    WHERE UPPER(COALESCE(lt.loan_status, '')) IN ('PAID', 'COMPLETED')
+                ) AS completed_loans,
+                COUNT(lt.loan_id) FILTER (
+                    WHERE UPPER(COALESCE(lt.loan_status, '')) = 'ACTIVE'
+                ) AS active_loans,
+                COALESCE(SUM(lt.principal), 0) AS total_principal,
+                COALESCE(SUM(lt.total_repayment), 0) AS total_scheduled,
+                COALESCE(SUM(lt.schedule_paid), 0) AS total_paid,
+                COALESCE(SUM(GREATEST(lt.total_repayment - lt.schedule_paid, 0)), 0)
+                    AS outstanding_balance,
+                COALESCE(SUM(lt.overdue_amount), 0) AS overdue_amount,
+                COALESCE(SUM(lt.installment_count), 0) AS installment_count,
+                COALESCE(SUM(lt.settled_installments), 0) AS settled_installments,
+                COALESCE(SUM(lt.overdue_installments), 0) AS overdue_installments
+            FROM public.farmers f
+            LEFT JOIN loan_totals lt ON lt.farmer_id = f.id
+            GROUP BY f.id
+            ORDER BY f.region, f.full_name
+        """), conn)
+
+
+def get_monthly_repayment_trends():
+    """Return monthly recorded payment totals for portfolio trend reporting."""
+    init_db()
+    with engine.connect() as conn:
+        return pd.read_sql_query(text("""
+            SELECT DATE_TRUNC('month', payment_date)::date AS payment_month,
+                   COUNT(*) AS payment_count,
+                   COALESCE(SUM(amount), 0) AS amount_collected
+            FROM public.loan_payments
+            GROUP BY DATE_TRUNC('month', payment_date)
+            ORDER BY payment_month
+        """), conn)
