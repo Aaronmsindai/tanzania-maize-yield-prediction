@@ -219,6 +219,7 @@ tabs = st.tabs(
         "Loan Portfolio",
         "Payment History",
         "Risk & Early Warnings",
+        "Credit Intelligence",
     ]
 )
 
@@ -1109,3 +1110,192 @@ with tabs[9]:
             st.caption("Alert definitions: HIGH = any unpaid installment past due; WATCH = no overdue balance but an unpaid installment is due within 7 days; ON TRACK = neither condition applies; CLOSED = loan marked PAID or COMPLETED. Recheck actual borrower circumstances before taking lending or collection action.")
     except Exception as exc:
         st.error(f"Could not load the risk and early-warning monitor: {exc}")
+
+
+# ============================================================
+# TAB 11: ADVANCED CREDIT INTELLIGENCE — PHASE 8
+# ============================================================
+with tabs[10]:
+    st.header("Farmer Credit Intelligence")
+    st.caption(
+        "Transparent, history-based decision support using recorded loan amounts, "
+        "repayment completion, current arrears, and completed-loan history. "
+        "Scores are screening indicators, not default probabilities or automatic lending decisions."
+    )
+    try:
+        intelligence = safe_dataframe(database.get_farmer_credit_intelligence())
+        monthly = safe_dataframe(database.get_monthly_repayment_trends())
+        if intelligence.empty:
+            st.info("No registered farmers are available yet. Register farmers and record loan activity to build credit histories.")
+        else:
+            intelligence = intelligence.copy()
+            numeric_cols = [
+                "total_loans", "completed_loans", "active_loans", "total_principal",
+                "total_scheduled", "total_paid", "outstanding_balance", "overdue_amount",
+                "installment_count", "settled_installments", "overdue_installments",
+            ]
+            for col in numeric_cols:
+                if col in intelligence.columns:
+                    intelligence[col] = pd.to_numeric(intelligence[col], errors="coerce").fillna(0)
+
+            def _ratio(numerator, denominator):
+                return (numerator / denominator) if denominator and denominator > 0 else 0.0
+
+            intelligence["repayment_completion_pct"] = intelligence.apply(
+                lambda r: 100 * _ratio(r["total_paid"], r["total_scheduled"]), axis=1
+            ).clip(0, 100)
+            intelligence["completed_loan_pct"] = intelligence.apply(
+                lambda r: 100 * _ratio(r["completed_loans"], r["total_loans"]), axis=1
+            ).clip(0, 100)
+            intelligence["overdue_installment_pct"] = intelligence.apply(
+                lambda r: 100 * _ratio(r["overdue_installments"], r["installment_count"]), axis=1
+            ).clip(0, 100)
+            intelligence["overdue_amount_pct"] = intelligence.apply(
+                lambda r: 100 * _ratio(r["overdue_amount"], r["total_scheduled"]), axis=1
+            ).clip(0, 100)
+
+            # Score range 300–850. Weights are explicit and shown to officers.
+            # No numeric score is assigned where a farmer has no loan history.
+            def _credit_score(r):
+                if r["total_loans"] <= 0 or r["total_scheduled"] <= 0:
+                    return pd.NA
+                completion = min(max(r["repayment_completion_pct"] / 100, 0), 1)
+                closed = min(max(r["completed_loan_pct"] / 100, 0), 1)
+                arrears_control = 1 - min(max(r["overdue_amount_pct"] / 100, 0), 1)
+                score = 300 + 550 * (0.45 * completion + 0.25 * closed + 0.30 * arrears_control)
+                return int(round(score))
+
+            intelligence["credit_score"] = intelligence.apply(_credit_score, axis=1).astype("Int64")
+            intelligence["score_band"] = intelligence["credit_score"].apply(
+                lambda x: "INSUFFICIENT HISTORY" if pd.isna(x) else
+                "STRONG HISTORY" if x >= 750 else
+                "POSITIVE HISTORY" if x >= 650 else
+                "CAUTION" if x >= 500 else "HIGH ATTENTION"
+            )
+            intelligence["behaviour"] = intelligence.apply(
+                lambda r: "No loan history" if r["total_loans"] == 0 else
+                "Current arrears" if r["overdue_amount"] > 0.01 else
+                "All loans completed" if r["completed_loans"] == r["total_loans"] else
+                "Active — no current arrears", axis=1
+            )
+
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric("Registered farmers", f"{len(intelligence):,}")
+            k2.metric("Farmers with loan history", f"{int((intelligence['total_loans'] > 0).sum()):,}")
+            k3.metric("Loans completed", f"{int(intelligence['completed_loans'].sum()):,}")
+            k4.metric("Current overdue", money(intelligence["overdue_amount"].sum()))
+
+            st.subheader("Farmer credit-score register")
+            f1, f2 = st.columns(2)
+            regions = ["All"] + sorted(intelligence["region"].fillna("Unknown").astype(str).unique().tolist())
+            bands = ["All"] + [x for x in ["STRONG HISTORY", "POSITIVE HISTORY", "CAUTION", "HIGH ATTENTION", "INSUFFICIENT HISTORY"] if x in intelligence["score_band"].unique()]
+            region_filter = f1.selectbox("Region", regions, key="p8_region")
+            band_filter = f2.selectbox("Credit history band", bands, key="p8_band")
+            filtered = intelligence.copy()
+            if region_filter != "All":
+                filtered = filtered[filtered["region"].fillna("Unknown").astype(str) == region_filter]
+            if band_filter != "All":
+                filtered = filtered[filtered["score_band"] == band_filter]
+
+            score_columns = [
+                "farmer_code", "full_name", "region", "total_loans", "completed_loans",
+                "credit_score", "score_band", "repayment_completion_pct",
+                "overdue_amount", "outstanding_balance", "behaviour",
+            ]
+            score_view = filtered[[c for c in score_columns if c in filtered.columns]].copy()
+            if "repayment_completion_pct" in score_view.columns:
+                score_view["repayment_completion_pct"] = score_view["repayment_completion_pct"].round(1)
+            st.dataframe(score_view, use_container_width=True, hide_index=True)
+
+            st.subheader("Repayment behaviour analysis")
+            behaviour_summary = intelligence.groupby("behaviour", dropna=False).agg(
+                farmers=("farmer_code", "count"),
+                total_scheduled=("total_scheduled", "sum"),
+                total_paid=("total_paid", "sum"),
+                overdue_amount=("overdue_amount", "sum"),
+            ).reset_index()
+            b1, b2 = st.columns(2)
+            b1.dataframe(behaviour_summary, use_container_width=True, hide_index=True)
+            b2.bar_chart(behaviour_summary.set_index("behaviour")[["farmers"]])
+
+            st.subheader("Portfolio repayment trends")
+            if monthly.empty:
+                st.info("Monthly collection trends will appear after payments are recorded.")
+            else:
+                monthly["payment_month"] = pd.to_datetime(monthly["payment_month"], errors="coerce")
+                monthly["amount_collected"] = pd.to_numeric(monthly["amount_collected"], errors="coerce").fillna(0)
+                monthly_chart = monthly.dropna(subset=["payment_month"]).copy()
+                monthly_chart["month"] = monthly_chart["payment_month"].dt.strftime("%Y-%m")
+                st.line_chart(monthly_chart.set_index("month")["amount_collected"])
+
+            st.subheader("Individual farmer review")
+            farmer_options = {
+                f"{r.farmer_code} — {r.full_name}": int(r.farmer_id)
+                for r in intelligence.itertuples()
+            }
+            selected_farmer_label = st.selectbox("Select farmer", list(farmer_options.keys()), key="p8_farmer")
+            selected = intelligence[intelligence["farmer_id"] == farmer_options[selected_farmer_label]].iloc[0]
+            if pd.isna(selected["credit_score"]):
+                st.info("Insufficient history: no completed loan/repayment record is available to calculate a meaningful score.")
+            else:
+                st.metric("Indicative credit history score", f"{int(selected['credit_score'])} / 850", selected["score_band"])
+            st.write(f"**Observed behaviour:** {selected['behaviour']}")
+            st.write(
+                f"Repayment completion: {selected['repayment_completion_pct']:.1f}% · "
+                f"Completed loans: {int(selected['completed_loans'])} of {int(selected['total_loans'])} · "
+                f"Current overdue: {money(selected['overdue_amount'])} · "
+                f"Outstanding balance: {money(selected['outstanding_balance'])}."
+            )
+
+            st.subheader("Eligibility insights for officer review")
+            st.write("Use these evidence checks alongside the existing farm-income and repayment-coverage assessment. They are not automatic approval rules.")
+            if selected["total_loans"] == 0:
+                st.warning("No prior loan history. Review income, farm records, references, and affordability; do not treat missing history as a poor score.")
+            elif selected["overdue_amount"] > 0.01:
+                st.warning("Current arrears exist. Review the overdue installments, reason for delay, and a realistic repayment plan before making a decision.")
+            elif selected["completed_loans"] > 0:
+                st.success("At least one loan is fully repaid and no current schedule arrears are recorded. Verify the history and current affordability.")
+            else:
+                st.info("Loan history exists but no completed loan is recorded yet. Review active obligations and repayment capacity.")
+
+            csv_data = filtered.to_csv(index=False).encode("utf-8")
+            st.download_button(
+                "Download credit intelligence report (CSV)", data=csv_data,
+                file_name="agricredit_credit_intelligence.csv", mime="text/csv",
+            )
+            excel_buffer = io.BytesIO()
+            excel_farmer_report = filtered.copy()
+            for column in excel_farmer_report.columns:
+                if isinstance(excel_farmer_report[column].dtype, pd.DatetimeTZDtype):
+                    excel_farmer_report[column] = (
+                        excel_farmer_report[column].dt.tz_convert("UTC").dt.tz_localize(None)
+                    )
+            excel_monthly_report = monthly.copy()
+            for column in excel_monthly_report.columns:
+                if isinstance(excel_monthly_report[column].dtype, pd.DatetimeTZDtype):
+                    excel_monthly_report[column] = (
+                        excel_monthly_report[column].dt.tz_convert("UTC").dt.tz_localize(None)
+                    )
+            with pd.ExcelWriter(excel_buffer, engine="openpyxl") as writer:
+                excel_farmer_report.to_excel(writer, index=False, sheet_name="Farmer Scores")
+                behaviour_summary.to_excel(writer, index=False, sheet_name="Behaviour Summary")
+                excel_monthly_report.to_excel(writer, index=False, sheet_name="Monthly Collections")
+            st.download_button(
+                "Download management report (Excel)", data=excel_buffer.getvalue(),
+                file_name="agricredit_management_report.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+
+            with st.expander("How the indicative score is calculated"):
+                st.markdown(
+                    "- Score range: **300–850**; higher means stronger recorded repayment history.\n"
+                    "- **45%** repayment completion ratio (amount paid ÷ scheduled repayment).\n"
+                    "- **25%** share of loans fully completed.\n"
+                    "- **30%** control of current overdue amount relative to scheduled repayment.\n"
+                    "- Farmers with no loan history receive **Insufficient History**, not a zero score.\n"
+                    "- This is a transparent prototype heuristic, not a statistically validated credit bureau score or probability of default.\n"
+                    "- The current database cannot reliably reconstruct historical installment payment dates for every payment; therefore this version does not label borrowers as historically on-time or late based on unsupported assumptions."
+                )
+    except Exception as exc:
+        st.error(f"Could not load credit intelligence: {exc}")
+
