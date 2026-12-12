@@ -135,6 +135,53 @@ def init_db():
             )
         """))
 
+        # Phase 9: formal application review workflow. Additive only; existing
+        # applications are retained and queued for an officer's formal review.
+        conn.execute(text("""
+            ALTER TABLE public.loan_applications
+            ADD COLUMN IF NOT EXISTS initial_assessment_decision TEXT
+        """))
+        conn.execute(text("""
+            UPDATE public.loan_applications
+            SET initial_assessment_decision = decision
+            WHERE initial_assessment_decision IS NULL
+        """))
+        conn.execute(text("""
+            ALTER TABLE public.loan_applications
+            ADD COLUMN IF NOT EXISTS workflow_status TEXT NOT NULL DEFAULT 'PENDING_REVIEW'
+        """))
+        conn.execute(text("""
+            ALTER TABLE public.loan_applications
+            ADD COLUMN IF NOT EXISTS reviewed_by TEXT
+        """))
+        conn.execute(text("""
+            ALTER TABLE public.loan_applications
+            ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ
+        """))
+        conn.execute(text("""
+            ALTER TABLE public.loan_applications
+            ADD COLUMN IF NOT EXISTS review_comment TEXT
+        """))
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS public.application_decision_history (
+                id BIGSERIAL PRIMARY KEY,
+                application_id INTEGER NOT NULL REFERENCES public.loan_applications(id),
+                previous_status TEXT,
+                new_status TEXT NOT NULL,
+                officer TEXT NOT NULL,
+                comment TEXT,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """))
+        conn.execute(text("""
+            CREATE INDEX IF NOT EXISTS idx_applications_workflow_status
+            ON public.loan_applications(workflow_status)
+        """))
+        conn.execute(text("""
+            CREATE INDEX IF NOT EXISTS idx_application_decision_history_app
+            ON public.application_decision_history(application_id, created_at DESC)
+        """))
+
         # Phase 5: add payment method without changing or deleting old payments.
         conn.execute(text("""
             ALTER TABLE public.loan_payments
@@ -257,7 +304,8 @@ def get_all_applications():
                seeds_cost, fertilizer_cost, pesticide_cost, labour_cost,
                machinery_cost, irrigation_cost, transport_cost, other_cost,
                total_expenses, net_farm_income, estimated_repayment,
-               repayment_coverage, decision_reason
+               repayment_coverage, decision_reason, initial_assessment_decision,
+               workflow_status, reviewed_by, reviewed_at, review_comment
         FROM public.loan_applications
         ORDER BY id DESC
     """)
@@ -337,17 +385,16 @@ def create_loan(application_id, farmer_id, principal, interest_rate,
 
     with engine.begin() as conn:
         app = conn.execute(text("""
-            SELECT id, decision, loan_amount, interest_rate
+            SELECT id, decision, workflow_status, loan_amount, interest_rate
             FROM public.loan_applications
             WHERE id = :application_id
             FOR UPDATE
         """), {"application_id": int(application_id)}).mappings().first()
         if not app:
             raise ValueError("The selected application does not exist.")
-        if str(app["decision"]).upper() != "APPROVED":
+        if str(app["decision"]).upper() != "APPROVED" or str(app["workflow_status"]).upper() != "APPROVED":
             raise ValueError(
-                "Only applications marked APPROVED can be converted into loans. "
-                "REVIEW applications need an authorized decision first."
+                "A loan can only be created after an officer formally approves the application in Loan Decisions."
             )
         if abs(float(app["loan_amount"]) - principal) > 0.01:
             raise ValueError("Loan principal must match the approved application amount.")
@@ -730,3 +777,77 @@ def get_monthly_repayment_trends():
             GROUP BY DATE_TRUNC('month', payment_date)
             ORDER BY payment_month
         """), conn)
+
+
+# ---------------------------------------------------------------------
+# PHASE 9: FORMAL LOAN APPLICATION DECISIONS
+# ---------------------------------------------------------------------
+def record_application_decision(application_id, new_status, officer, comment=None):
+    """Record an officer decision and append an immutable decision-history row."""
+    init_db()
+    allowed = {"APPROVED", "REJECTED", "NEEDS_INFORMATION"}
+    status = str(new_status).strip().upper()
+    officer = str(officer or "").strip()
+    comment = str(comment or "").strip() or None
+    if status not in allowed:
+        raise ValueError("Decision must be APPROVED, REJECTED, or NEEDS_INFORMATION.")
+    if not officer:
+        raise ValueError("The reviewing officer is required.")
+    if status in {"REJECTED", "NEEDS_INFORMATION"} and not comment:
+        raise ValueError("Please provide a reason or explanation for this decision.")
+
+    with engine.begin() as conn:
+        app = conn.execute(text("""
+            SELECT id, decision, workflow_status
+            FROM public.loan_applications
+            WHERE id = :application_id
+            FOR UPDATE
+        """), {"application_id": int(application_id)}).mappings().first()
+        if not app:
+            raise ValueError("The selected application does not exist.")
+        existing_loan = conn.execute(text("""
+            SELECT id FROM public.loans WHERE application_id = :application_id
+        """), {"application_id": int(application_id)}).first()
+        if existing_loan:
+            raise ValueError("This application already has a loan account; its decision cannot be changed here.")
+
+        previous = str(app["workflow_status"] or "PENDING_REVIEW")
+        decision_value = "APPROVED" if status == "APPROVED" else (
+            "REJECTED" if status == "REJECTED" else "REVIEW"
+        )
+        conn.execute(text("""
+            UPDATE public.loan_applications
+            SET decision = :decision, workflow_status = :workflow_status,
+                reviewed_by = :officer, reviewed_at = NOW(), review_comment = :comment
+            WHERE id = :application_id
+        """), {
+            "decision": decision_value, "workflow_status": status,
+            "officer": officer, "comment": comment,
+            "application_id": int(application_id),
+        })
+        conn.execute(text("""
+            INSERT INTO public.application_decision_history
+                (application_id, previous_status, new_status, officer, comment)
+            VALUES (:application_id, :previous_status, :new_status, :officer, :comment)
+        """), {
+            "application_id": int(application_id), "previous_status": previous,
+            "new_status": status, "officer": officer, "comment": comment,
+        })
+    return status
+
+
+def get_application_decision_history(application_id=None):
+    """Return the audit trail for officer application decisions."""
+    init_db()
+    query = """
+        SELECT h.id, h.application_id, h.previous_status, h.new_status,
+               h.officer, h.comment, h.created_at
+        FROM public.application_decision_history h
+    """
+    params = {}
+    if application_id is not None:
+        query += " WHERE h.application_id = :application_id"
+        params["application_id"] = int(application_id)
+    query += " ORDER BY h.created_at DESC, h.id DESC"
+    with engine.connect() as conn:
+        return pd.read_sql_query(text(query), conn, params=params)
