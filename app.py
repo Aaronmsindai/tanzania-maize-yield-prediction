@@ -755,38 +755,153 @@ with tabs[6]:
 
 
 # ============================================================
-# TAB 8: LOAN PORTFOLIO
+# TAB 8: LOAN PORTFOLIO — PHASE 6 DASHBOARD
 # ============================================================
 with tabs[7]:
-    st.header("Loan Portfolio")
+    st.header("Professional Loan Portfolio Dashboard")
+    st.caption("Portfolio-level monitoring of lending, collections, outstanding balances, and overdue installments.")
     try:
+        database.refresh_loan_statuses()
         portfolio_df = safe_dataframe(database.get_all_loans())
-        if portfolio_df.empty:
-            st.info("No loans have been created yet.")
-        else:
-            database.refresh_loan_statuses()
-            portfolio_df = safe_dataframe(database.get_all_loans())
-            principal_total = pd.to_numeric(portfolio_df.get("principal", pd.Series(dtype=float)), errors="coerce").fillna(0).sum()
-            paid_total = pd.to_numeric(portfolio_df.get("amount_paid", pd.Series(dtype=float)), errors="coerce").fillna(0).sum()
-            outstanding_total = pd.to_numeric(portfolio_df.get("outstanding_balance", pd.Series(dtype=float)), errors="coerce").fillna(0).sum()
-            active_count = int((portfolio_df.get("status", pd.Series(dtype=str)).astype(str).str.upper() == "ACTIVE").sum())
+        schedule_df = safe_dataframe(database.get_portfolio_schedule())
+        payments_df = safe_dataframe(database.get_loan_payments())
 
-            p1, p2, p3, p4 = st.columns(4)
-            p1.metric("Loan accounts", f"{len(portfolio_df):,}")
-            p2.metric("Active loans", f"{active_count:,}")
-            p3.metric("Total collected", money(paid_total))
-            p4.metric("Outstanding balance", money(outstanding_total))
+        if portfolio_df.empty:
+            st.info("No loans have been created yet. Create an approved loan to populate the portfolio dashboard.")
+        else:
+            portfolio_df = portfolio_df.copy()
+            for col in ["principal", "total_repayment", "amount_paid", "outstanding_balance"]:
+                if col in portfolio_df.columns:
+                    portfolio_df[col] = pd.to_numeric(portfolio_df[col], errors="coerce").fillna(0.0)
+            if "status" not in portfolio_df.columns:
+                portfolio_df["status"] = "UNKNOWN"
+            if "region" not in portfolio_df.columns:
+                portfolio_df["region"] = "Unknown"
+            if "full_name" not in portfolio_df.columns:
+                portfolio_df["full_name"] = "Unknown farmer"
+
+            # Portfolio filters
+            filter_a, filter_b = st.columns(2)
+            status_values = ["All"] + sorted(portfolio_df["status"].fillna("UNKNOWN").astype(str).unique().tolist())
+            region_values = ["All"] + sorted(portfolio_df["region"].fillna("Unknown").astype(str).unique().tolist())
+            selected_status = filter_a.selectbox("Filter by loan status", status_values, key="p6_loan_status")
+            selected_region = filter_b.selectbox("Filter by region", region_values, key="p6_loan_region")
+
+            filtered_loans = portfolio_df.copy()
+            if selected_status != "All":
+                filtered_loans = filtered_loans[filtered_loans["status"].astype(str) == selected_status]
+            if selected_region != "All":
+                filtered_loans = filtered_loans[filtered_loans["region"].fillna("Unknown").astype(str) == selected_region]
+
+            loan_ids = set(pd.to_numeric(filtered_loans["loan_id"], errors="coerce").dropna().astype(int)) if "loan_id" in filtered_loans else set()
+            filtered_schedule = schedule_df[schedule_df["loan_id"].isin(loan_ids)].copy() if not schedule_df.empty and "loan_id" in schedule_df else pd.DataFrame()
+
+            total_principal = float(filtered_loans["principal"].sum())
+            total_scheduled = float(filtered_loans["total_repayment"].sum())
+            total_collected = float(filtered_loans["amount_paid"].sum())
+            total_outstanding = float(filtered_loans["outstanding_balance"].sum())
+            active_count = int((filtered_loans["status"].astype(str).str.upper() == "ACTIVE").sum())
+            paid_count = int((filtered_loans["status"].astype(str).str.upper().isin(["PAID", "COMPLETED"])).sum())
+            collection_rate = (total_collected / total_scheduled * 100) if total_scheduled > 0 else 0.0
+
+            overdue_rows = pd.DataFrame()
+            overdue_amount = 0.0
+            overdue_count = 0
+            if not filtered_schedule.empty:
+                filtered_schedule["due_date"] = pd.to_datetime(filtered_schedule["due_date"], errors="coerce")
+                filtered_schedule["remaining"] = pd.to_numeric(filtered_schedule["remaining"], errors="coerce").fillna(0.0)
+                overdue_rows = filtered_schedule[
+                    (filtered_schedule["due_date"].dt.date < date.today()) &
+                    (filtered_schedule["remaining"] > 0.01)
+                ].copy()
+                overdue_amount = float(overdue_rows["remaining"].sum())
+                overdue_count = len(overdue_rows)
+
+            st.subheader("Portfolio at a glance")
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric("Loan accounts", f"{len(filtered_loans):,}")
+            k2.metric("Active loans", f"{active_count:,}")
+            k3.metric("Total principal issued", money(total_principal))
+            k4.metric("Total scheduled repayment", money(total_scheduled))
+            k5, k6, k7, k8 = st.columns(4)
+            k5.metric("Collected", money(total_collected))
+            k6.metric("Outstanding", money(total_outstanding))
+            k7.metric("Collection rate", f"{collection_rate:.1f}%")
+            k8.metric("Completed loans", f"{paid_count:,}")
+
+            st.subheader("Overdue monitoring")
+            o1, o2, o3 = st.columns(3)
+            o1.metric("Overdue installments", f"{overdue_count:,}")
+            o2.metric("Overdue amount", money(overdue_amount))
+            o3.metric("Loans with overdue installments", f"{overdue_rows['loan_id'].nunique() if not overdue_rows.empty else 0:,}")
+            if overdue_rows.empty:
+                st.success("No overdue installments in the selected portfolio.")
+            else:
+                st.warning("Some installments are past due and still have an unpaid balance.")
+                st.dataframe(
+                    overdue_rows[[c for c in ["loan_id", "farmer_code", "full_name", "region", "installment_no", "due_date", "amount_due", "amount_paid", "remaining"] if c in overdue_rows.columns]],
+                    use_container_width=True,
+                    hide_index=True,
+                )
+
+            left, right = st.columns(2)
+            with left:
+                st.subheader("Loan status distribution")
+                status_chart = filtered_loans["status"].fillna("UNKNOWN").astype(str).value_counts().rename_axis("Loan status").reset_index(name="Loans")
+                st.bar_chart(status_chart.set_index("Loan status"))
+            with right:
+                st.subheader("Collections by month")
+                if not payments_df.empty:
+                    payments_view = payments_df.copy()
+                    payments_view["payment_date"] = pd.to_datetime(payments_view["payment_date"], errors="coerce")
+                    payments_view["amount"] = pd.to_numeric(payments_view["amount"], errors="coerce").fillna(0.0)
+                    if "loan_id" in payments_view:
+                        payments_view = payments_view[pd.to_numeric(payments_view["loan_id"], errors="coerce").isin(loan_ids)]
+                    payments_view = payments_view.dropna(subset=["payment_date"])
+                    if not payments_view.empty:
+                        payments_view["month"] = payments_view["payment_date"].dt.to_period("M").astype(str)
+                        monthly = payments_view.groupby("month", as_index=False)["amount"].sum().sort_values("month")
+                        st.line_chart(monthly.set_index("month"))
+                    else:
+                        st.info("No dated payments are available for this filter.")
+                else:
+                    st.info("No repayment transactions have been recorded yet.")
+
+            st.subheader("Farmer-level loan performance")
+            farmer_report = filtered_loans.groupby(["farmer_code", "full_name", "region"], dropna=False).agg(
+                loan_accounts=("loan_id", "count"),
+                principal_issued=("principal", "sum"),
+                total_collected=("amount_paid", "sum"),
+                outstanding=("outstanding_balance", "sum"),
+            ).reset_index()
+            st.dataframe(farmer_report, use_container_width=True, hide_index=True)
 
             st.subheader("Loan account register")
-            st.dataframe(portfolio_df, use_container_width=True, hide_index=True)
+            st.dataframe(filtered_loans, use_container_width=True, hide_index=True)
+
+            # One workbook with portfolio, overdue, and farmer-level sheets.
+            csv_bytes = filtered_loans.to_csv(index=False).encode("utf-8")
             st.download_button(
-                "Export loan portfolio",
-                data=portfolio_df.to_csv(index=False).encode("utf-8"),
+                "Download filtered portfolio (CSV)",
+                data=csv_bytes,
                 file_name="agricredit_loan_portfolio.csv",
                 mime="text/csv",
             )
+            excel_buffer = io.BytesIO()
+            with pd.ExcelWriter(excel_buffer, engine="openpyxl") as writer:
+                filtered_loans.to_excel(writer, index=False, sheet_name="Loan Portfolio")
+                farmer_report.to_excel(writer, index=False, sheet_name="Farmer Performance")
+                (overdue_rows if not overdue_rows.empty else pd.DataFrame(columns=["No overdue installments"])).to_excel(writer, index=False, sheet_name="Overdue Installments")
+                if not filtered_schedule.empty:
+                    filtered_schedule.to_excel(writer, index=False, sheet_name="Repayment Schedule")
+            st.download_button(
+                "Download portfolio report (Excel)",
+                data=excel_buffer.getvalue(),
+                file_name="agricredit_portfolio_report.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
     except Exception as exc:
-        st.error(f"Could not load loan portfolio: {exc}")
+        st.error(f"Could not load loan portfolio dashboard: {exc}")
 
 
 # ============================================================
