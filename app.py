@@ -1312,118 +1312,207 @@ with tabs[11]:
         "Review the financial assessment, record an officer decision, and retain an audit trail. "
         "A loan cannot be created until an officer formally approves its application here."
     )
-    try:
-        applications = safe_dataframe(database.get_all_applications())
-        loans_for_review = safe_dataframe(database.get_all_loans())
-        if applications.empty:
-            st.info("There are no saved applications to review yet.")
-        else:
-            applications = applications.copy()
-            if "workflow_status" not in applications.columns:
-                applications["workflow_status"] = "PENDING_REVIEW"
-            applications["workflow_status"] = applications["workflow_status"].fillna("PENDING_REVIEW").astype(str).str.upper()
-            linked_ids = set()
-            if not loans_for_review.empty and "application_id" in loans_for_review.columns:
-                linked_ids = set(pd.to_numeric(loans_for_review["application_id"], errors="coerce").dropna().astype(int))
-            pending = applications[
-                applications["workflow_status"].isin(["PENDING_REVIEW", "NEEDS_INFORMATION"])
-                & ~pd.to_numeric(applications["id"], errors="coerce").isin(linked_ids)
-            ].copy()
-            approved_count = int((applications["workflow_status"] == "APPROVED").sum())
-            rejected_count = int((applications["workflow_status"] == "REJECTED").sum())
-            pending_count = len(pending)
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Awaiting review / information", pending_count)
-            m2.metric("Formally approved", approved_count)
-            m3.metric("Formally rejected", rejected_count)
 
-            st.subheader("Applications awaiting an officer decision")
-            if pending.empty:
-                st.success("There are no applications awaiting a decision.")
+    # The current sign-in is a demo login. Use its authenticated session identity
+    # rather than allowing the reviewer name to be typed or changed in this form.
+    reviewer = str(st.session_state.get("username") or "").strip()
+    reviewer_is_authenticated = (
+        bool(st.session_state.get("authenticated"))
+        and reviewer in {"officer", "admin"}
+    )
+    if not reviewer_is_authenticated:
+        st.error("A valid signed-in officer or administrator session is required to review applications.")
+    else:
+        st.info(f"Reviewing officer: **{reviewer}**")
+        try:
+            applications = safe_dataframe(database.get_all_applications())
+            loans_for_review = safe_dataframe(database.get_all_loans())
+            if applications.empty:
+                st.info("There are no saved applications to review yet.")
             else:
-                pending_ids = pd.to_numeric(pending["id"], errors="coerce").dropna().astype(int).tolist()
-                pending_lookup = {int(row["id"]): row for row in pending.to_dict("records")}
-                selected_id = st.selectbox(
-                    "Select application to review", pending_ids,
-                    format_func=lambda app_id: (
-                        f"Application #{app_id} | {pending_lookup[app_id].get('region', 'Unknown region')} | "
-                        f"{money(pending_lookup[app_id].get('loan_amount', 0))} | "
-                        f"{pending_lookup[app_id].get('workflow_status', 'PENDING_REVIEW')}"
-                    ), key="p9_selected_application"
+                applications = applications.copy()
+                if "workflow_status" not in applications.columns:
+                    applications["workflow_status"] = "PENDING_REVIEW"
+                applications["workflow_status"] = (
+                    applications["workflow_status"].fillna("PENDING_REVIEW").astype(str).str.upper()
                 )
-                selected_app = pending_lookup[selected_id]
-                st.markdown(f"**Application #{selected_id} — {selected_app.get('region', 'Unknown region')}**")
-                original_decision = selected_app.get("initial_assessment_decision", selected_app.get("decision", "Not available"))
-                st.write(f"**Initial system assessment:** {original_decision}")
-                st.write(f"**System assessment reason:** {selected_app.get('decision_reason') or 'No reason recorded.'}")
-                c1, c2, c3, c4 = st.columns(4)
-                c1.metric("Requested loan", money(selected_app.get("loan_amount", 0)))
-                c2.metric("Net farm income", money(selected_app.get("net_farm_income", 0)))
-                c3.metric("Estimated repayment", money(selected_app.get("estimated_repayment", 0)))
-                coverage = pd.to_numeric(pd.Series([selected_app.get("repayment_coverage")]), errors="coerce").iloc[0]
-                c4.metric("Repayment coverage", f"{coverage:.2f}x" if pd.notna(coverage) else "Not available")
-                st.write(
-                    f"**Expected revenue:** {money(selected_app.get('expected_revenue', 0))}  ·  "
-                    f"**Total expenses:** {money(selected_app.get('total_expenses', 0))}  ·  "
-                    f"**Interest rate:** {float(selected_app.get('interest_rate', 0) or 0):.2f}%"
-                )
-                st.caption("The crop-yield model estimates yield class, not the probability of loan repayment. Verify identity, affordability, supporting documents, and local circumstances before deciding.")
+                linked_ids = set()
+                if not loans_for_review.empty and "application_id" in loans_for_review.columns:
+                    linked_ids = set(
+                        pd.to_numeric(loans_for_review["application_id"], errors="coerce")
+                        .dropna().astype(int)
+                    )
+                pending = applications[
+                    applications["workflow_status"].isin(["PENDING_REVIEW", "NEEDS_INFORMATION"])
+                    & ~pd.to_numeric(applications["id"], errors="coerce").isin(linked_ids)
+                ].copy()
+                approved_count = int((applications["workflow_status"] == "APPROVED").sum())
+                rejected_count = int((applications["workflow_status"] == "REJECTED").sum())
+                pending_count = len(pending)
+                m1, m2, m3 = st.columns(3)
+                m1.metric("Awaiting review / information", pending_count)
+                m2.metric("Formally approved", approved_count)
+                m3.metric("Formally rejected", rejected_count)
 
-                with st.form("p9_decision_form"):
-                    decision_choice = st.selectbox(
-                        "Officer decision",
-                        ["APPROVED", "REJECTED", "NEEDS_INFORMATION"],
-                        format_func=lambda value: {
-                            "APPROVED": "Approve application",
-                            "REJECTED": "Reject application",
-                            "NEEDS_INFORMATION": "Request more information",
-                        }[value],
+                st.subheader("Applications awaiting an officer decision")
+                if pending.empty:
+                    st.success("There are no applications awaiting a decision.")
+                else:
+                    pending_ids = (
+                        pd.to_numeric(pending["id"], errors="coerce").dropna().astype(int).tolist()
                     )
-                    decision_comment = st.text_area(
-                        "Officer reason / comments (required for rejection or information request)",
-                        placeholder="Record the evidence reviewed and the reason for this decision.",
+                    pending_lookup = {
+                        int(row["id"]): row for row in pending.to_dict("records")
+                    }
+                    selected_id = st.selectbox(
+                        "Select application to review",
+                        pending_ids,
+                        format_func=lambda app_id: (
+                            f"Application #{app_id} | "
+                            f"{pending_lookup[app_id].get('region', 'Unknown region')} | "
+                            f"{money(pending_lookup[app_id].get('loan_amount', 0))} | "
+                            f"{pending_lookup[app_id].get('workflow_status', 'PENDING_REVIEW')}"
+                        ),
+                        key="p9_selected_application",
                     )
-                    officer_name = st.text_input("Reviewing officer", value=str(st.session_state.get("username", "officer")))
-                    submit_decision = st.form_submit_button("Save officer decision", type="primary", use_container_width=True)
-                if submit_decision:
-                    try:
-                        status = database.record_application_decision(
-                            application_id=int(selected_id),
-                            new_status=decision_choice,
-                            officer=officer_name,
-                            comment=decision_comment,
+                    selected_app = pending_lookup[selected_id]
+                    st.markdown(
+                        f"**Application #{selected_id} — "
+                        f"{selected_app.get('region', 'Unknown region')}**"
+                    )
+                    original_decision = str(
+                        selected_app.get(
+                            "initial_assessment_decision",
+                            selected_app.get("decision", "Not available"),
+                        ) or "Not available"
+                    ).strip().upper()
+                    st.write(f"**Initial system assessment:** {original_decision}")
+                    st.write(
+                        f"**System assessment reason:** "
+                        f"{selected_app.get('decision_reason') or 'No reason recorded.'}"
+                    )
+                    c1, c2, c3, c4 = st.columns(4)
+                    c1.metric("Requested loan", money(selected_app.get("loan_amount", 0)))
+                    c2.metric("Net farm income", money(selected_app.get("net_farm_income", 0)))
+                    c3.metric("Estimated repayment", money(selected_app.get("estimated_repayment", 0)))
+                    coverage = pd.to_numeric(
+                        pd.Series([selected_app.get("repayment_coverage")]), errors="coerce"
+                    ).iloc[0]
+                    c4.metric(
+                        "Repayment coverage",
+                        f"{coverage:.2f}x" if pd.notna(coverage) else "Not available",
+                    )
+                    st.write(
+                        f"**Expected revenue:** {money(selected_app.get('expected_revenue', 0))}  ·  "
+                        f"**Total expenses:** {money(selected_app.get('total_expenses', 0))}  ·  "
+                        f"**Interest rate:** "
+                        f"{float(selected_app.get('interest_rate', 0) or 0):.2f}%"
+                    )
+                    st.caption(
+                        "The crop-yield model estimates yield class, not the probability of loan repayment. "
+                        "Verify identity, affordability, supporting documents, and local circumstances before deciding."
+                    )
+                    if original_decision == "REJECTED":
+                        st.warning(
+                            "The initial assessment rejected this application. An officer may still approve it, "
+                            "but must record a specific evidence-based override justification."
                         )
-                        st.success(f"Decision saved for Application #{selected_id}: {status}.")
-                        st.rerun()
-                    except Exception as exc:
-                        st.error(f"Could not save the officer decision: {exc}")
 
-            st.divider()
-            st.subheader("Application decision register")
-            register_columns = [
-                "id", "date", "region", "loan_amount", "initial_assessment_decision",
-                "decision", "workflow_status", "reviewed_by", "reviewed_at", "review_comment",
-            ]
-            register = applications[[c for c in register_columns if c in applications.columns]].copy()
-            st.dataframe(register, use_container_width=True, hide_index=True)
-            st.download_button(
-                "Download decision register (CSV)",
-                data=register.to_csv(index=False).encode("utf-8"),
-                file_name="agricredit_application_decisions.csv",
-                mime="text/csv",
-            )
+                    with st.form("p9_decision_form"):
+                        decision_options = ["", "APPROVED", "REJECTED", "NEEDS_INFORMATION"]
+                        decision_choice = st.selectbox(
+                            "Officer decision",
+                            decision_options,
+                            index=0,
+                            format_func=lambda value: {
+                                "": "Select a decision...",
+                                "APPROVED": "Approve application",
+                                "REJECTED": "Reject application",
+                                "NEEDS_INFORMATION": "Request more information",
+                            }[value],
+                        )
+                        decision_comment = st.text_area(
+                            "Officer reason / comments",
+                            placeholder=(
+                                "Explain the evidence reviewed and the reason for your decision. "
+                                "Required for rejection and information requests."
+                            ),
+                        )
+                        override_justification = st.text_area(
+                            "Override justification (required only when approving an application "
+                            "initially assessed as REJECTED)",
+                            placeholder=(
+                                "Describe the additional verified evidence that supports approval "
+                                "despite the initial rejection."
+                            ),
+                        )
+                        st.caption(
+                            "Rejection and information requests require a reason. Approval of an initially "
+                            "rejected application requires a separate override justification."
+                        )
+                        submit_decision = st.form_submit_button(
+                            "Save officer decision",
+                            type="primary",
+                            use_container_width=True,
+                        )
 
-            st.subheader("Officer decision audit trail")
-            history = safe_dataframe(database.get_application_decision_history())
-            if history.empty:
-                st.info("Officer decisions will appear here after the first review is saved.")
-            else:
-                st.dataframe(history, use_container_width=True, hide_index=True)
+                    if submit_decision:
+                        try:
+                            if not decision_choice:
+                                raise ValueError("Select a decision before saving.")
+                            if decision_choice in {"REJECTED", "NEEDS_INFORMATION"} and not decision_comment.strip():
+                                raise ValueError(
+                                    "Enter a reason for rejecting the application or requesting more information."
+                                )
+                            if (
+                                decision_choice == "APPROVED"
+                                and original_decision == "REJECTED"
+                                and not override_justification.strip()
+                            ):
+                                raise ValueError(
+                                    "An evidence-based override justification is required to approve an application "
+                                    "that the initial assessment rejected."
+                                )
+                            status = database.record_application_decision(
+                                application_id=int(selected_id),
+                                new_status=decision_choice,
+                                officer=reviewer,
+                                comment=decision_comment,
+                                override_justification=override_justification,
+                            )
+                            st.success(f"Decision saved for Application #{selected_id}: {status}.")
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"Could not save the officer decision: {exc}")
+
+                st.divider()
+                st.subheader("Application decision register")
+                register_columns = [
+                    "id", "date", "region", "loan_amount", "initial_assessment_decision",
+                    "decision", "workflow_status", "reviewed_by", "reviewed_at", "review_comment",
+                ]
+                register = applications[
+                    [column for column in register_columns if column in applications.columns]
+                ].copy()
+                st.dataframe(register, use_container_width=True, hide_index=True)
                 st.download_button(
-                    "Download decision audit trail (CSV)",
-                    data=history.to_csv(index=False).encode("utf-8"),
-                    file_name="agricredit_decision_audit_trail.csv",
+                    "Download decision register (CSV)",
+                    data=register.to_csv(index=False).encode("utf-8"),
+                    file_name="agricredit_application_decisions.csv",
                     mime="text/csv",
                 )
-    except Exception as exc:
-        st.error(f"Could not load the loan decision workflow: {exc}")
+
+                st.subheader("Officer decision audit trail")
+                history = safe_dataframe(database.get_application_decision_history())
+                if history.empty:
+                    st.info("Officer decisions will appear here after the first review is saved.")
+                else:
+                    st.dataframe(history, use_container_width=True, hide_index=True)
+                    st.download_button(
+                        "Download decision audit trail (CSV)",
+                        data=history.to_csv(index=False).encode("utf-8"),
+                        file_name="agricredit_decision_audit_trail.csv",
+                        mime="text/csv",
+                    )
+        except Exception as exc:
+            st.error(f"Could not load the loan decision workflow: {exc}")
