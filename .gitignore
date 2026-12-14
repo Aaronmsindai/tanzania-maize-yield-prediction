@@ -14,3 +14,5 @@ __pycache__/
 *.phase9-backup
 
 app_backup_before_merge_fix.py
+
+database_backups/
