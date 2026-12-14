@@ -9,3 +9,8 @@ __pycache__/
 *.db
 .env
 .streamlit/secrets.toml
+
+.venv/
+*.phase9-backup
+
+app_backup_before_merge_fix.py
