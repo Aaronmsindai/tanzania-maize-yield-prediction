@@ -173,6 +173,15 @@ def init_db():
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """))
+        # Additive audit fields: preserve all existing decision-history rows.
+        conn.execute(text("""
+            ALTER TABLE public.application_decision_history
+            ADD COLUMN IF NOT EXISTS initial_assessment_decision TEXT
+        """))
+        conn.execute(text("""
+            ALTER TABLE public.application_decision_history
+            ADD COLUMN IF NOT EXISTS override_justification TEXT
+        """))
         conn.execute(text("""
             CREATE INDEX IF NOT EXISTS idx_applications_workflow_status
             ON public.loan_applications(workflow_status)
@@ -782,13 +791,27 @@ def get_monthly_repayment_trends():
 # ---------------------------------------------------------------------
 # PHASE 9: FORMAL LOAN APPLICATION DECISIONS
 # ---------------------------------------------------------------------
-def record_application_decision(application_id, new_status, officer, comment=None):
-    """Record an officer decision and append an immutable decision-history row."""
+def record_application_decision(
+    application_id,
+    new_status,
+    officer,
+    comment=None,
+    override_justification=None,
+):
+    """
+    Save a formal decision and its audit record in one database transaction.
+
+    Final decisions cannot be overwritten. Applications returned for more
+    information may be reviewed again. An approval that reverses an initial
+    REJECTED assessment requires a separate evidence-based justification.
+    """
     init_db()
     allowed = {"APPROVED", "REJECTED", "NEEDS_INFORMATION"}
-    status = str(new_status).strip().upper()
+    status = str(new_status or "").strip().upper()
     officer = str(officer or "").strip()
     comment = str(comment or "").strip() or None
+    override_justification = str(override_justification or "").strip() or None
+
     if status not in allowed:
         raise ValueError("Decision must be APPROVED, REJECTED, or NEEDS_INFORMATION.")
     if not officer:
@@ -798,41 +821,89 @@ def record_application_decision(application_id, new_status, officer, comment=Non
 
     with engine.begin() as conn:
         app = conn.execute(text("""
-            SELECT id, decision, workflow_status
+            SELECT id, decision, initial_assessment_decision, workflow_status
             FROM public.loan_applications
             WHERE id = :application_id
             FOR UPDATE
         """), {"application_id": int(application_id)}).mappings().first()
+
         if not app:
             raise ValueError("The selected application does not exist.")
+
         existing_loan = conn.execute(text("""
             SELECT id FROM public.loans WHERE application_id = :application_id
         """), {"application_id": int(application_id)}).first()
         if existing_loan:
-            raise ValueError("This application already has a loan account; its decision cannot be changed here.")
+            raise ValueError(
+                "This application already has a loan account; its decision cannot be changed here."
+            )
 
-        previous = str(app["workflow_status"] or "PENDING_REVIEW")
-        decision_value = "APPROVED" if status == "APPROVED" else (
-            "REJECTED" if status == "REJECTED" else "REVIEW"
+        previous = str(app["workflow_status"] or "PENDING_REVIEW").strip().upper()
+        if previous not in {"PENDING_REVIEW", "NEEDS_INFORMATION"}:
+            raise ValueError(
+                f"This application is already in the final '{previous}' state. "
+                "A final decision cannot be overwritten through this review screen."
+            )
+
+        initial_decision = str(
+            app["initial_assessment_decision"] or app["decision"] or "NOT_AVAILABLE"
+        ).strip().upper()
+
+        if status == "APPROVED" and initial_decision == "REJECTED":
+            if not override_justification:
+                raise ValueError(
+                    "An evidence-based override justification is required to approve "
+                    "an application initially assessed as REJECTED."
+                )
+        elif override_justification:
+            # Keep override records meaningful and prevent an unexplained
+            # override note being attached to an unrelated decision.
+            if status != "APPROVED" or initial_decision != "REJECTED":
+                raise ValueError(
+                    "Override justification is only accepted when approving an "
+                    "application initially assessed as REJECTED."
+                )
+
+        decision_value = (
+            "APPROVED" if status == "APPROVED"
+            else "REJECTED" if status == "REJECTED"
+            else "REVIEW"
         )
+
         conn.execute(text("""
             UPDATE public.loan_applications
-            SET decision = :decision, workflow_status = :workflow_status,
-                reviewed_by = :officer, reviewed_at = NOW(), review_comment = :comment
+            SET decision = :decision,
+                workflow_status = :workflow_status,
+                reviewed_by = :officer,
+                reviewed_at = NOW(),
+                review_comment = :comment
             WHERE id = :application_id
         """), {
-            "decision": decision_value, "workflow_status": status,
-            "officer": officer, "comment": comment,
+            "decision": decision_value,
+            "workflow_status": status,
+            "officer": officer,
+            "comment": comment,
             "application_id": int(application_id),
         })
+
         conn.execute(text("""
-            INSERT INTO public.application_decision_history
-                (application_id, previous_status, new_status, officer, comment)
-            VALUES (:application_id, :previous_status, :new_status, :officer, :comment)
+            INSERT INTO public.application_decision_history (
+                application_id, previous_status, new_status, officer,
+                comment, initial_assessment_decision, override_justification
+            ) VALUES (
+                :application_id, :previous_status, :new_status, :officer,
+                :comment, :initial_assessment_decision, :override_justification
+            )
         """), {
-            "application_id": int(application_id), "previous_status": previous,
-            "new_status": status, "officer": officer, "comment": comment,
+            "application_id": int(application_id),
+            "previous_status": previous,
+            "new_status": status,
+            "officer": officer,
+            "comment": comment,
+            "initial_assessment_decision": initial_decision,
+            "override_justification": override_justification,
         })
+
     return status
 
 
@@ -841,7 +912,8 @@ def get_application_decision_history(application_id=None):
     init_db()
     query = """
         SELECT h.id, h.application_id, h.previous_status, h.new_status,
-               h.officer, h.comment, h.created_at
+               h.officer, h.comment, h.initial_assessment_decision,
+               h.override_justification, h.created_at
         FROM public.application_decision_history h
     """
     params = {}
