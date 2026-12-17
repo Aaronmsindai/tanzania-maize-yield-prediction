@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -9,7 +9,6 @@ import {
   TrendingUp,
   Clock3,
   AlertTriangle,
-  CheckCircle2,
   Eye,
   X,
   CalendarDays,
@@ -20,12 +19,15 @@ import {
   CreditCard,
   FileText,
 } from "lucide-react";
+import LogoutButton from "@/components/auth/logout-button";
+import { createClient } from "@/lib/supabase/client";
 
 type LoanStatus =
   | "Active"
   | "Overdue"
   | "Pending disbursement"
-  | "Completed";
+  | "Completed"
+  | "Other";
 
 type Loan = {
   id: string;
@@ -36,119 +38,61 @@ type Loan = {
   principal: number;
   outstanding: number;
   paid: number;
+  totalRepayment: number;
   interest: number;
   term: number;
   startDate: string;
   dueDate: string;
   status: LoanStatus;
   installmentsPaid: number;
+  installmentsCompleted: number;
   installmentsTotal: number;
+  repaymentProgress: number;
+  schedules: ScheduleRow[];
+  payments: PaymentRow[];
 };
 
-const initialLoans: Loan[] = [
-  {
-    id: "LN-2026-001",
-    farmer: "John Michael",
-    farmerId: "FMR-0001",
-    region: "Mbeya",
-    crop: "Maize",
-    principal: 2500000,
-    outstanding: 1450000,
-    paid: 1050000,
-    interest: 15,
-    term: 12,
-    startDate: "15 Jan 2026",
-    dueDate: "15 Jan 2027",
-    status: "Active",
-    installmentsPaid: 5,
-    installmentsTotal: 12,
-  },
-  {
-    id: "LN-2026-002",
-    farmer: "Grace Joseph",
-    farmerId: "FMR-0002",
-    region: "Arusha",
-    crop: "Beans",
-    principal: 1200000,
-    outstanding: 600000,
-    paid: 600000,
-    interest: 15,
-    term: 9,
-    startDate: "10 Mar 2026",
-    dueDate: "10 Dec 2026",
-    status: "Overdue",
-    installmentsPaid: 4,
-    installmentsTotal: 9,
-  },
-  {
-    id: "LN-2026-003",
-    farmer: "Mary Andrew",
-    farmerId: "FMR-0004",
-    region: "Mbeya",
-    crop: "Coffee",
-    principal: 900000,
-    outstanding: 0,
-    paid: 1035000,
-    interest: 15,
-    term: 12,
-    startDate: "01 Jan 2025",
-    dueDate: "01 Jan 2026",
-    status: "Completed",
-    installmentsPaid: 12,
-    installmentsTotal: 12,
-  },
-  {
-    id: "LN-2026-004",
-    farmer: "Peter Emmanuel",
-    farmerId: "FMR-0003",
-    region: "Geita",
-    crop: "Maize",
-    principal: 3500000,
-    outstanding: 3500000,
-    paid: 0,
-    interest: 15,
-    term: 12,
-    startDate: "Pending",
-    dueDate: "15 Dec 2027",
-    status: "Pending disbursement",
-    installmentsPaid: 0,
-    installmentsTotal: 12,
-  },
-  {
-    id: "LN-2026-005",
-    farmer: "David Charles",
-    farmerId: "FMR-0005",
-    region: "Mwanza",
-    crop: "Rice",
-    principal: 1800000,
-    outstanding: 900000,
-    paid: 900000,
-    interest: 15,
-    term: 12,
-    startDate: "20 Jun 2026",
-    dueDate: "20 Jun 2027",
-    status: "Active",
-    installmentsPaid: 6,
-    installmentsTotal: 12,
-  },
-  {
-    id: "LN-2026-006",
-    farmer: "Sarah Daniel",
-    farmerId: "FMR-0006",
-    region: "Geita",
-    crop: "Maize",
-    principal: 2100000,
-    outstanding: 1575000,
-    paid: 525000,
-    interest: 15,
-    term: 12,
-    startDate: "05 Aug 2026",
-    dueDate: "05 Aug 2027",
-    status: "Active",
-    installmentsPaid: 3,
-    installmentsTotal: 12,
-  },
-];
+type LoanRow = {
+  id: number;
+  application_id: number | null;
+  farmer_id: number | null;
+  principal: number;
+  interest_rate: number | null;
+  total_repayment: number;
+  repayment_plan: string | null;
+  start_date: string | null;
+  status: string;
+};
+
+type FarmerRow = {
+  id: number;
+  farmer_code: string;
+  full_name: string;
+  region: string | null;
+  primary_crop: string | null;
+};
+
+type PaymentRow = {
+  id: number;
+  loan_id: number;
+  schedule_id: number | null;
+  amount: number;
+  payment_date: string;
+  payment_method: string | null;
+  reference: string | null;
+  notes: string | null;
+  recorded_by: string | null;
+};
+
+type ScheduleRow = {
+  id: number;
+  loan_id: number;
+  installment_no: number;
+  due_date: string;
+  amount_due: number;
+  amount_paid: number | null;
+  status: string | null;
+};
 
 function money(value: number) {
   return new Intl.NumberFormat("en-TZ", {
@@ -156,6 +100,67 @@ function money(value: number) {
     currency: "TZS",
     maximumFractionDigits: 0,
   }).format(value);
+}
+
+function formatDate(value: string | null | undefined) {
+  if (!value) return "Not recorded";
+
+  const date = new Date(`${value.slice(0, 10)}T00:00:00`);
+
+  if (Number.isNaN(date.getTime())) return "Not recorded";
+
+  return date.toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function localDateString() {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
+function mapLoanStatus(
+  rawStatus: string,
+  schedules: ScheduleRow[],
+  today: string,
+): LoanStatus {
+  const status = rawStatus.trim().toUpperCase();
+
+  if (status === "COMPLETED" || status === "CLOSED") {
+    return "Completed";
+  }
+
+  if (
+    status === "PENDING_DISBURSEMENT" ||
+    status === "PENDING DISBURSEMENT"
+  ) {
+    return "Pending disbursement";
+  }
+
+  if (status === "OVERDUE") {
+    return "Overdue";
+  }
+
+  const hasOverdueInstallment = schedules.some((schedule) => {
+    const amountDue = Number(schedule.amount_due) || 0;
+    const amountPaid = Number(schedule.amount_paid) || 0;
+
+    return (
+      schedule.due_date < today &&
+      amountDue > amountPaid
+    );
+  });
+
+  if (hasOverdueInstallment) return "Overdue";
+  if (status === "ACTIVE") return "Active";
+
+  return "Other";
 }
 
 function statusStyle(status: LoanStatus) {
@@ -168,30 +173,254 @@ function statusStyle(status: LoanStatus) {
       return "bg-blue-50 text-blue-700";
     case "Pending disbursement":
       return "bg-amber-50 text-amber-700";
+    default:
+      return "bg-gray-100 text-gray-700";
   }
 }
 
 export default function LoanPortfolioPage() {
-  const [loans, setLoans] = useState(initialLoans);
+  const [loans, setLoans] = useState<Loan[]>([]);
+  const [organisationName, setOrganisationName] = useState(
+    "Your organisation",
+  );
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All statuses");
   const [selected, setSelected] = useState<Loan | null>(null);
-  const [notice, setNotice] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadPortfolio() {
+      setLoading(true);
+      setError("");
+
+      try {
+        const supabase = createClient();
+
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+
+        if (authError) throw authError;
+        if (!user) throw new Error("Your session has expired. Please sign in again.");
+
+        const { data: membership, error: membershipError } =
+          await supabase
+            .from("organisation_members")
+            .select("organisation_id")
+            .eq("user_id", user.id)
+            .eq("status", "ACTIVE")
+            .maybeSingle();
+
+        if (membershipError) throw membershipError;
+
+        if (!membership?.organisation_id) {
+          throw new Error(
+            "No active organisation membership was found for your account.",
+          );
+        }
+
+        const organisationId = membership.organisation_id;
+
+        const [
+          loansResult,
+          farmersResult,
+          paymentsResult,
+          schedulesResult,
+          organisationResult,
+        ] = await Promise.all([
+          supabase
+            .from("loans")
+            .select(
+              "id, application_id, farmer_id, principal, interest_rate, total_repayment, repayment_plan, start_date, status",
+            )
+            .eq("organisation_id", organisationId)
+            .order("id", { ascending: false }),
+
+          supabase
+            .from("farmers")
+            .select("id, farmer_code, full_name, region, primary_crop")
+            .eq("organisation_id", organisationId),
+
+          supabase
+            .from("loan_payments")
+            .select(
+              "id, loan_id, schedule_id, amount, payment_date, payment_method, reference, notes, recorded_by",
+            )
+            .eq("organisation_id", organisationId)
+            .order("payment_date", { ascending: false }),
+
+          supabase
+            .from("repayment_schedule")
+            .select(
+              "id, loan_id, installment_no, due_date, amount_due, amount_paid, status",
+            )
+            .eq("organisation_id", organisationId)
+            .order("installment_no", { ascending: true }),
+
+          supabase
+            .from("organisations")
+            .select("name")
+            .eq("id", organisationId)
+            .maybeSingle(),
+        ]);
+
+        if (loansResult.error) throw loansResult.error;
+        if (farmersResult.error) throw farmersResult.error;
+        if (paymentsResult.error) throw paymentsResult.error;
+        if (schedulesResult.error) throw schedulesResult.error;
+
+        if (cancelled) return;
+
+        if (organisationResult.data?.name) {
+          setOrganisationName(organisationResult.data.name);
+        }
+
+        const loanRows = (loansResult.data ?? []) as LoanRow[];
+        const farmerRows = (farmersResult.data ?? []) as FarmerRow[];
+        const paymentRows = (paymentsResult.data ?? []) as PaymentRow[];
+        const scheduleRows = (schedulesResult.data ?? []) as ScheduleRow[];
+
+        const farmersById = new Map<number, FarmerRow>();
+        farmerRows.forEach((farmer) => {
+          farmersById.set(Number(farmer.id), farmer);
+        });
+
+        const paymentsByLoan = new Map<number, number>();
+        paymentRows.forEach((payment) => {
+          const loanId = Number(payment.loan_id);
+          const amount = Number(payment.amount) || 0;
+
+          paymentsByLoan.set(
+            loanId,
+            (paymentsByLoan.get(loanId) ?? 0) + amount,
+          );
+        });
+
+        const schedulesByLoan = new Map<number, ScheduleRow[]>();
+        scheduleRows.forEach((schedule) => {
+          const loanId = Number(schedule.loan_id);
+          const existing = schedulesByLoan.get(loanId) ?? [];
+
+          existing.push(schedule);
+          schedulesByLoan.set(loanId, existing);
+        });
+
+        const today = localDateString();
+
+        const mappedLoans: Loan[] = loanRows.map((row) => {
+          const loanId = Number(row.id);
+          const farmer = row.farmer_id
+            ? farmersById.get(Number(row.farmer_id))
+            : undefined;
+
+          const loanSchedules = schedulesByLoan.get(loanId) ?? [];
+          const loanPayments = paymentRows
+            .filter((payment) => Number(payment.loan_id) === loanId)
+            .sort((a, b) => b.payment_date.localeCompare(a.payment_date));
+          const paid = paymentsByLoan.get(loanId) ?? 0;
+          const totalRepayment = Number(row.total_repayment) || 0;
+          const principal = Number(row.principal) || 0;
+
+          const status = mapLoanStatus(
+            row.status ?? "",
+            loanSchedules,
+            today,
+          );
+
+          const isPending = status === "Pending disbursement";
+          const outstanding = isPending
+            ? 0
+            : Math.max(totalRepayment - paid, 0);
+
+          const installmentsPaid = loanSchedules.filter(
+            (schedule) => (Number(schedule.amount_paid) || 0) > 0,
+          ).length;
+
+          const installmentsCompleted = loanSchedules.filter(
+            (schedule) => {
+              const due = Number(schedule.amount_due) || 0;
+              const amountPaid = Number(schedule.amount_paid) || 0;
+
+              return due > 0 && amountPaid >= due;
+            },
+          ).length;
+
+          const latestDueDate = loanSchedules
+            .map((schedule) => schedule.due_date)
+            .filter(Boolean)
+            .sort()
+            .at(-1);
+
+          const repaymentProgress =
+            totalRepayment > 0
+              ? Math.min((paid / totalRepayment) * 100, 100)
+              : 0;
+
+          return {
+            id: `LN-${String(loanId).padStart(6, "0")}`,
+            farmer: farmer?.full_name ?? "Unlinked farmer",
+            farmerId:
+              farmer?.farmer_code ??
+              (row.farmer_id ? `Farmer #${row.farmer_id}` : "Not linked"),
+            region: farmer?.region ?? "Not recorded",
+            crop: farmer?.primary_crop ?? "Not recorded",
+            principal,
+            outstanding,
+            paid,
+            totalRepayment,
+            interest: Number(row.interest_rate) || 0,
+            term: loanSchedules.length,
+            startDate: row.start_date ?? "",
+            dueDate: latestDueDate ?? "",
+            status,
+            installmentsPaid,
+            installmentsCompleted,
+            installmentsTotal: loanSchedules.length,
+            repaymentProgress,
+            schedules: loanSchedules,
+            payments: loanPayments,
+          };
+        });
+
+        setLoans(mappedLoans);
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Unable to load the loan portfolio.",
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    loadPortfolio();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const activeLoans = loans.filter((loan) => loan.status === "Active");
   const overdueLoans = loans.filter((loan) => loan.status === "Overdue");
   const pendingLoans = loans.filter(
-    (loan) => loan.status === "Pending disbursement"
+    (loan) => loan.status === "Pending disbursement",
   );
   const completedLoans = loans.filter(
-    (loan) => loan.status === "Completed"
+    (loan) => loan.status === "Completed",
   );
+  const otherLoans = loans.filter((loan) => loan.status === "Other");
 
-  const totalOutstanding = loans
-    .filter(
-      (loan) => loan.status === "Active" || loan.status === "Overdue"
-    )
-    .reduce((sum, loan) => sum + loan.outstanding, 0);
+  const totalOutstanding = loans.reduce(
+    (sum, loan) => sum + loan.outstanding,
+    0,
+  );
 
   const totalDisbursed = loans
     .filter((loan) => loan.status !== "Pending disbursement")
@@ -209,7 +438,10 @@ export default function LoanPortfolioPage() {
         loan.farmerId.toLowerCase().includes(query);
 
       const matchesStatus =
-        filter === "All statuses" || loan.status === filter;
+        filter === "All statuses" ||
+        (filter === "Other"
+          ? loan.status === "Other"
+          : loan.status === filter);
 
       return matchesSearch && matchesStatus;
     });
@@ -223,9 +455,13 @@ export default function LoanPortfolioPage() {
       "Region",
       "Crop",
       "Principal TZS",
+      "Total Repayment TZS",
       "Outstanding TZS",
       "Collected TZS",
+      "Interest Rate",
       "Status",
+      "Start Date",
+      "Maturity Date",
     ];
 
     const rows = loans.map((loan) => [
@@ -235,21 +471,25 @@ export default function LoanPortfolioPage() {
       loan.region,
       loan.crop,
       loan.principal,
+      loan.totalRepayment,
       loan.outstanding,
       loan.paid,
+      loan.interest,
       loan.status,
+      loan.startDate,
+      loan.dueDate,
     ]);
 
     const csv = [headings, ...rows]
       .map((row) =>
         row
           .map((value) => `"${String(value).replace(/"/g, '""')}"`)
-          .join(",")
+          .join(","),
       )
       .join("\n");
 
     const url = URL.createObjectURL(
-      new Blob([csv], { type: "text/csv;charset=utf-8;" })
+      new Blob([csv], { type: "text/csv;charset=utf-8;" }),
     );
 
     const anchor = document.createElement("a");
@@ -257,25 +497,6 @@ export default function LoanPortfolioPage() {
     anchor.download = "agricredit-loan-portfolio.csv";
     anchor.click();
     URL.revokeObjectURL(url);
-  }
-
-  function markAsDisbursed(loan: Loan) {
-    setLoans((current) =>
-      current.map((item) =>
-        item.id === loan.id
-          ? {
-              ...item,
-              status: "Active",
-              startDate: new Date().toLocaleDateString("en-GB"),
-            }
-          : item
-      )
-    );
-
-    setSelected(null);
-    setNotice(
-      `${loan.id} was marked as disbursed in this demonstration.`
-    );
   }
 
   return (
@@ -295,14 +516,17 @@ export default function LoanPortfolioPage() {
           </div>
         </div>
 
-        <div className="hidden items-center gap-3 sm:flex">
-          <div className="rounded-xl border border-[#e5ece8] px-4 py-2 text-sm text-[#718379]">
-            Demo Lending Institution
-            <ChevronDown className="ml-2 inline" size={15} />
+        <div className="flex items-center gap-3">
+          <div className="hidden items-center gap-3 sm:flex">
+            <div className="max-w-[260px] truncate rounded-xl border border-[#e5ece8] px-4 py-2 text-sm text-[#718379]">
+              {organisationName}
+              <ChevronDown className="ml-2 inline" size={15} />
+            </div>
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#e2eee7] text-sm font-semibold text-[#176b4a]">
+              AG
+            </div>
           </div>
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#e2eee7] text-sm font-semibold text-[#176b4a]">
-            AO
-          </div>
+          <LogoutButton />
         </div>
       </header>
 
@@ -323,19 +547,27 @@ export default function LoanPortfolioPage() {
 
           <button
             onClick={exportCsv}
-            className="flex items-center justify-center gap-2 rounded-xl border border-[#dfe9e3] bg-white px-5 py-3 text-sm font-semibold text-[#426653] hover:bg-[#f3f8f4]"
+            disabled={loading || loans.length === 0}
+            className="flex items-center justify-center gap-2 rounded-xl border border-[#dfe9e3] bg-white px-5 py-3 text-sm font-semibold text-[#426653] hover:bg-[#f3f8f4] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Download size={17} />
             Export portfolio
           </button>
         </div>
 
-        {notice && (
-          <div className="mb-5 flex items-center justify-between rounded-xl border border-[#d8eadd] bg-[#edf7ef] px-4 py-3 text-sm text-[#28704c]">
-            {notice}
-            <button onClick={() => setNotice("")} aria-label="Dismiss">
-              <X size={16} />
-            </button>
+        {error && (
+          <div className="mb-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            <AlertTriangle size={18} className="mt-0.5 shrink-0" />
+            <div>
+              <p className="font-semibold">Unable to load loan portfolio</p>
+              <p className="mt-1">{error}</p>
+            </div>
+          </div>
+        )}
+
+        {loading && (
+          <div className="mb-5 rounded-xl border border-[#e4ebe7] bg-white px-5 py-4 text-sm text-[#718379]">
+            Loading your organisation&apos;s loan records...
           </div>
         )}
 
@@ -343,14 +575,14 @@ export default function LoanPortfolioPage() {
           <Metric
             label="Total disbursed"
             value={money(totalDisbursed)}
-            detail="Principal already disbursed"
+            detail="Principal in non-pending loans"
             icon={<Wallet size={20} />}
             tint="green"
           />
           <Metric
             label="Outstanding balance"
             value={money(totalOutstanding)}
-            detail="Remaining across non-completed loans"
+            detail="Remaining scheduled repayment"
             icon={<TrendingUp size={20} />}
             tint="blue"
           />
@@ -364,7 +596,7 @@ export default function LoanPortfolioPage() {
           <Metric
             label="Overdue loans"
             value={overdueLoans.length.toString()}
-            detail="Require collections follow-up"
+            detail="Have unpaid past-due installments"
             icon={<AlertTriangle size={20} />}
             tint="orange"
           />
@@ -376,11 +608,11 @@ export default function LoanPortfolioPage() {
               <div>
                 <h3 className="font-semibold">Portfolio collection summary</h3>
                 <p className="mt-1 text-xs text-[#95a39b]">
-                  Demonstration figures from the sample loan records.
+                  Calculated from your organisation&apos;s live loan and payment records.
                 </p>
               </div>
               <span className="rounded-lg bg-[#f0f6f2] px-3 py-2 text-xs text-[#638071]">
-                All loan records
+                Live database records
               </span>
             </div>
 
@@ -407,13 +639,13 @@ export default function LoanPortfolioPage() {
 
             <div className="mt-6">
               <div className="mb-2 flex justify-between text-xs text-[#899b90]">
-                <span>Collected principal and payments</span>
+                <span>Collected against outstanding repayment</span>
                 <span>
                   {totalCollected + totalOutstanding > 0
                     ? `${Math.round(
                         (totalCollected /
                           (totalCollected + totalOutstanding)) *
-                          100
+                          100,
                       )}%`
                     : "0%"}
                 </span>
@@ -433,8 +665,7 @@ export default function LoanPortfolioPage() {
                 />
               </div>
               <p className="mt-2 text-[11px] text-[#9aa79f]">
-                This is a simple demonstration ratio, not a formal portfolio
-                at-risk or collection-performance metric.
+                This is a simple collection ratio, not a formal portfolio-at-risk metric.
               </p>
             </div>
           </div>
@@ -470,6 +701,14 @@ export default function LoanPortfolioPage() {
                 total={loans.length}
                 color="bg-blue-400"
               />
+              {otherLoans.length > 0 && (
+                <Breakdown
+                  label="Other statuses"
+                  count={otherLoans.length}
+                  total={loans.length}
+                  color="bg-gray-400"
+                />
+              )}
             </div>
           </div>
         </section>
@@ -479,7 +718,7 @@ export default function LoanPortfolioPage() {
             <div>
               <h3 className="font-semibold">Loan register</h3>
               <p className="mt-1 text-xs text-[#95a39b]">
-                Search and inspect loans in the institution portfolio.
+                Search and inspect loans in your organisation portfolio.
               </p>
             </div>
 
@@ -507,6 +746,7 @@ export default function LoanPortfolioPage() {
                 <option>Overdue</option>
                 <option>Pending disbursement</option>
                 <option>Completed</option>
+                <option>Other</option>
               </select>
             </div>
           </div>
@@ -524,80 +764,79 @@ export default function LoanPortfolioPage() {
                   <th className="px-5 py-4 text-right">Action</th>
                 </tr>
               </thead>
+
               <tbody className="divide-y divide-[#edf1ee]">
-                {filteredLoans.map((loan) => {
-                  const progress =
-                    loan.installmentsTotal > 0
-                      ? (loan.installmentsPaid / loan.installmentsTotal) *
-                        100
-                      : 0;
+                {filteredLoans.map((loan) => (
+                  <tr key={loan.id} className="hover:bg-[#fbfdfb]">
+                    <td className="px-6 py-4">
+                      <p className="text-sm font-semibold text-[#274438]">
+                        {loan.id}
+                      </p>
+                      <p className="mt-1 text-xs text-[#87998e]">
+                        {loan.farmer}
+                      </p>
+                      <p className="mt-1 text-[11px] text-[#a0aca4]">
+                        {loan.farmerId}
+                      </p>
+                    </td>
 
-                  return (
-                    <tr key={loan.id} className="hover:bg-[#fbfdfb]">
-                      <td className="px-6 py-4">
-                        <p className="text-sm font-semibold text-[#274438]">
-                          {loan.id}
-                        </p>
-                        <p className="mt-1 text-xs text-[#87998e]">
-                          {loan.farmer}
-                        </p>
-                        <p className="mt-1 text-[11px] text-[#a0aca4]">
-                          {loan.farmerId}
-                        </p>
-                      </td>
-                      <td className="px-5 py-4">
-                        <p className="text-sm text-[#53695d]">
-                          {loan.region}
-                        </p>
-                        <p className="mt-1 text-xs text-[#98a69e]">
-                          {loan.crop}
-                        </p>
-                      </td>
-                      <td className="px-5 py-4 text-sm font-medium text-[#40594c]">
-                        {money(loan.principal)}
-                      </td>
-                      <td className="px-5 py-4 text-sm font-semibold text-[#355342]">
-                        {money(loan.outstanding)}
-                      </td>
-                      <td className="px-5 py-4">
-                        <div className="w-32">
-                          <div className="mb-2 flex justify-between text-[11px] text-[#8b9b91]">
-                            <span>
-                              {loan.installmentsPaid}/{loan.installmentsTotal}
-                            </span>
-                            <span>{Math.round(progress)}%</span>
-                          </div>
-                          <div className="h-1.5 overflow-hidden rounded-full bg-[#edf2ee]">
-                            <div
-                              className="h-full rounded-full bg-[#18845a]"
-                              style={{ width: `${progress}%` }}
-                            />
-                          </div>
+                    <td className="px-5 py-4">
+                      <p className="text-sm text-[#53695d]">{loan.region}</p>
+                      <p className="mt-1 text-xs text-[#98a69e]">
+                        {loan.crop}
+                      </p>
+                    </td>
+
+                    <td className="px-5 py-4 text-sm font-medium text-[#40594c]">
+                      {money(loan.principal)}
+                    </td>
+
+                    <td className="px-5 py-4 text-sm font-semibold text-[#355342]">
+                      {money(loan.outstanding)}
+                    </td>
+
+                    <td className="px-5 py-4">
+                      <div className="w-32">
+                        <div className="mb-2 flex justify-between text-[11px] text-[#8b9b91]">
+                          <span>
+                            {loan.installmentsPaid}/{loan.installmentsTotal} started
+                          </span>
+                          <span>{Math.round(loan.repaymentProgress)}%</span>
                         </div>
-                      </td>
-                      <td className="px-5 py-4">
-                        <span
-                          className={`whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium ${statusStyle(
-                            loan.status
-                          )}`}
-                        >
-                          {loan.status}
-                        </span>
-                      </td>
-                      <td className="px-5 py-4 text-right">
-                        <button
-                          onClick={() => setSelected(loan)}
-                          className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-xs font-semibold text-[#16734f] hover:bg-[#edf6f0]"
-                        >
-                          <Eye size={15} />
-                          View
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
+                        <div className="h-1.5 overflow-hidden rounded-full bg-[#edf2ee]">
+                          <div
+                            className="h-full rounded-full bg-[#18845a]"
+                            style={{
+                              width: `${loan.repaymentProgress}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </td>
 
-                {filteredLoans.length === 0 && (
+                    <td className="px-5 py-4">
+                      <span
+                        className={`whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium ${statusStyle(
+                          loan.status,
+                        )}`}
+                      >
+                        {loan.status}
+                      </span>
+                    </td>
+
+                    <td className="px-5 py-4 text-right">
+                      <button
+                        onClick={() => setSelected(loan)}
+                        className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-xs font-semibold text-[#16734f] hover:bg-[#edf6f0]"
+                      >
+                        <Eye size={15} />
+                        View
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+
+                {!loading && filteredLoans.length === 0 && (
                   <tr>
                     <td colSpan={7} className="px-6 py-16 text-center">
                       <FileText
@@ -605,10 +844,14 @@ export default function LoanPortfolioPage() {
                         size={28}
                       />
                       <p className="text-sm font-medium text-[#52695d]">
-                        No loans found
+                        {loans.length === 0
+                          ? "No loans recorded yet"
+                          : "No loans found"}
                       </p>
                       <p className="mt-1 text-xs text-[#98a69e]">
-                        Try a different search or status filter.
+                        {loans.length === 0
+                          ? "Loans created for this organisation will appear here."
+                          : "Try a different search or status filter."}
                       </p>
                     </td>
                   </tr>
@@ -621,7 +864,7 @@ export default function LoanPortfolioPage() {
             <span>
               Showing {filteredLoans.length} of {loans.length} loans
             </span>
-            <span>Demonstration records · Not connected to the database</span>
+            <span>Live Supabase records · Read-only portfolio</span>
           </div>
         </section>
 
@@ -631,10 +874,10 @@ export default function LoanPortfolioPage() {
             size={17}
           />
           <p className="text-xs leading-5 text-[#71877a]">
-            All figures are sample data. Outstanding balances, statuses and
-            disbursement information must eventually be calculated and
-            verified by the secured backend. Marking a loan as disbursed here
-            changes only this browser session.
+            This page displays live loan, payment and repayment-schedule
+            information. Disbursement, payment recording, reversals,
+            rescheduling, write-offs and account closure require their
+            dedicated authorised workflows.
           </p>
         </div>
       </div>
@@ -660,7 +903,7 @@ export default function LoanPortfolioPage() {
               <div>
                 <span
                   className={`rounded-full px-3 py-1.5 text-xs font-medium ${statusStyle(
-                    selected.status
+                    selected.status,
                   )}`}
                 >
                   {selected.status}
@@ -679,6 +922,10 @@ export default function LoanPortfolioPage() {
                   value={money(selected.principal)}
                 />
                 <DetailBox
+                  label="Total repayment"
+                  value={money(selected.totalRepayment)}
+                />
+                <DetailBox
                   label="Outstanding balance"
                   value={money(selected.outstanding)}
                 />
@@ -687,16 +934,20 @@ export default function LoanPortfolioPage() {
                   value={money(selected.paid)}
                 />
                 <DetailBox
-                  label="Annual interest"
+                  label="Interest rate"
                   value={`${selected.interest}%`}
                 />
                 <DetailBox
-                  label="Repayment term"
-                  value={`${selected.term} months`}
+                  label="Installments scheduled"
+                  value={selected.installmentsTotal.toString()}
                 />
                 <DetailBox
-                  label="Installments paid"
+                  label="Installments with payments"
                   value={`${selected.installmentsPaid} of ${selected.installmentsTotal}`}
+                />
+                <DetailBox
+                  label="Installments fully paid"
+                  value={selected.installmentsCompleted.toString()}
                 />
               </div>
 
@@ -717,12 +968,12 @@ export default function LoanPortfolioPage() {
                 <InfoRow
                   icon={<CalendarDays size={16} />}
                   label="Disbursement date"
-                  value={selected.startDate}
+                  value={formatDate(selected.startDate)}
                 />
                 <InfoRow
                   icon={<Clock3 size={16} />}
                   label="Maturity date"
-                  value={selected.dueDate}
+                  value={formatDate(selected.dueDate)}
                 />
               </section>
 
@@ -730,49 +981,169 @@ export default function LoanPortfolioPage() {
                 <div className="mb-3 flex justify-between text-sm">
                   <span className="font-semibold">Repayment progress</span>
                   <span className="font-semibold text-[#16845b]">
-                    {Math.round(
-                      (selected.installmentsPaid /
-                        selected.installmentsTotal) *
-                        100
-                    )}%
+                    {Math.round(selected.repaymentProgress)}%
                   </span>
                 </div>
                 <div className="h-2 overflow-hidden rounded-full bg-[#e6eee8]">
                   <div
                     className="h-full rounded-full bg-[#18845a]"
                     style={{
-                      width: `${
-                        (selected.installmentsPaid /
-                          selected.installmentsTotal) *
-                        100
-                      }%`,
+                      width: `${selected.repaymentProgress}%`,
                     }}
                   />
                 </div>
                 <p className="mt-2 text-xs text-[#91a097]">
-                  {selected.installmentsPaid} installments recorded out of{" "}
-                  {selected.installmentsTotal}.
+                  {money(selected.paid)} collected out of{" "}
+                  {money(selected.totalRepayment)} total repayment.
                 </p>
               </section>
 
-              {selected.status === "Pending disbursement" && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
-                  <p className="text-sm font-semibold text-amber-800">
-                    Awaiting disbursement
+              <section className="overflow-hidden rounded-xl border border-[#e7ede9]">
+                <div className="border-b border-[#edf1ee] p-4">
+                  <h5 className="text-sm font-semibold">Repayment schedule</h5>
+                  <p className="mt-1 text-xs text-[#91a097]">
+                    Instalment-level repayment position for this loan.
                   </p>
-                  <p className="mt-2 text-xs leading-5 text-amber-700">
-                    This demonstration action changes the loan status to
-                    Active. A real disbursement must require authorised
-                    officer approval and a confirmed payment transaction.
-                  </p>
-                  <button
-                    onClick={() => markAsDisbursed(selected)}
-                    className="mt-4 w-full rounded-xl bg-[#106c4b] px-4 py-3 text-sm font-semibold text-white hover:bg-[#0b593d]"
-                  >
-                    Mark as disbursed (demo)
-                  </button>
                 </div>
-              )}
+
+                {selected.schedules.length === 0 ? (
+                  <p className="p-4 text-xs text-[#91a097]">
+                    No repayment schedule is available for this loan.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[620px] text-left text-xs">
+                      <thead className="bg-[#f7faf8] text-[#718379]">
+                        <tr>
+                          <th className="px-3 py-3 font-medium">Instalment</th>
+                          <th className="px-3 py-3 font-medium">Due date</th>
+                          <th className="px-3 py-3 text-right font-medium">Due</th>
+                          <th className="px-3 py-3 text-right font-medium">Paid</th>
+                          <th className="px-3 py-3 text-right font-medium">Remaining</th>
+                          <th className="px-3 py-3 font-medium">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#edf1ee]">
+                        {[...selected.schedules]
+                          .sort((a, b) => a.installment_no - b.installment_no)
+                          .map((schedule) => {
+                            const due = Number(schedule.amount_due) || 0;
+                            const paid = Number(schedule.amount_paid) || 0;
+                            const remaining = Math.max(due - paid, 0);
+                            const today = localDateString();
+
+                            let scheduleStatus = "Pending";
+                            let statusClass = "bg-[#f1f4f2] text-[#718379]";
+
+                            if (remaining <= 0.01) {
+                              scheduleStatus = "Paid";
+                              statusClass = "bg-[#e8f5ed] text-[#16845b]";
+                            } else if (paid > 0) {
+                              scheduleStatus = "Partial";
+                              statusClass = "bg-[#fff4df] text-[#9a6815]";
+                            } else if (schedule.due_date < today) {
+                              scheduleStatus = "Overdue";
+                              statusClass = "bg-red-50 text-red-700";
+                            }
+
+                            return (
+                              <tr key={schedule.id}>
+                                <td className="px-3 py-3 font-medium text-[#33483c]">
+                                  {schedule.installment_no}
+                                </td>
+                                <td className="px-3 py-3 text-[#718379]">
+                                  {formatDate(schedule.due_date)}
+                                </td>
+                                <td className="px-3 py-3 text-right text-[#33483c]">
+                                  {money(due)}
+                                </td>
+                                <td className="px-3 py-3 text-right text-[#33483c]">
+                                  {money(paid)}
+                                </td>
+                                <td className="px-3 py-3 text-right font-medium text-[#33483c]">
+                                  {money(remaining)}
+                                </td>
+                                <td className="px-3 py-3">
+                                  <span className={`rounded-full px-2 py-1 text-[10px] font-medium ${statusClass}`}>
+                                    {scheduleStatus}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              <section className="overflow-hidden rounded-xl border border-[#e7ede9]">
+                <div className="border-b border-[#edf1ee] p-4">
+                  <h5 className="text-sm font-semibold">Payment history</h5>
+                  <p className="mt-1 text-xs text-[#91a097]">
+                    Recorded transactions associated with this loan.
+                  </p>
+                </div>
+
+                {selected.payments.length === 0 ? (
+                  <p className="p-4 text-xs text-[#91a097]">
+                    No payments have been recorded for this loan.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#edf1ee]">
+                    {selected.payments.map((payment) => (
+                      <div key={payment.id} className="space-y-2 p-4">
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <p className="text-sm font-semibold text-[#263c30]">
+                              {money(Number(payment.amount) || 0)}
+                            </p>
+                            <p className="mt-1 text-xs text-[#91a097]">
+                              {formatDate(payment.payment_date)}
+                            </p>
+                          </div>
+                          <span className="rounded-full bg-[#e8f5ed] px-2 py-1 text-[10px] font-medium text-[#16845b]">
+                            Recorded
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 text-xs">
+                          <div>
+                            <p className="text-[#91a097]">Payment method</p>
+                            <p className="mt-1 text-[#52675a]">
+                              {payment.payment_method || "Not specified"}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[#91a097]">Reference</p>
+                            <p className="mt-1 break-all text-[#52675a]">
+                              {payment.reference || "Not provided"}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[#91a097]">Transaction ID</p>
+                            <p className="mt-1 text-[#52675a]">
+                              #{payment.id}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[#91a097]">Recorded by</p>
+                            <p className="mt-1 break-all text-[#52675a]">
+                              {payment.recorded_by || "Not specified"}
+                            </p>
+                          </div>
+                        </div>
+
+                        {payment.notes && (
+                          <p className="border-t border-[#edf1ee] pt-2 text-xs leading-5 text-[#718379]">
+                            {payment.notes}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
 
               {selected.status === "Overdue" && (
                 <div className="rounded-xl border border-red-200 bg-red-50 p-4">
@@ -781,9 +1152,20 @@ export default function LoanPortfolioPage() {
                     Collections follow-up required
                   </p>
                   <p className="mt-2 text-xs leading-5 text-red-700">
-                    This account is marked overdue in the sample data. A
-                    real system should calculate arrears from the repayment
-                    schedule and verified payments.
+                    At least one repayment installment is past its due date
+                    and has not been fully paid.
+                  </p>
+                </div>
+              )}
+
+              {selected.status === "Pending disbursement" && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+                  <p className="text-sm font-semibold text-amber-800">
+                    Awaiting disbursement
+                  </p>
+                  <p className="mt-2 text-xs leading-5 text-amber-700">
+                    Disbursement must be completed through an authorised
+                    workflow. This portfolio page does not change loan status.
                   </p>
                 </div>
               )}
@@ -793,9 +1175,9 @@ export default function LoanPortfolioPage() {
                   Account controls
                 </p>
                 <p className="mt-2 text-xs leading-5 text-[#7d9184]">
-                  Repayment collection, reversals, rescheduling, write-offs
-                  and account closure will be handled in dedicated secured
-                  workflows. This page is currently a portfolio demonstration.
+                  Payment collection, reversals, rescheduling, write-offs
+                  and account closure are handled through dedicated secured
+                  workflows. This page is read-only.
                 </p>
               </div>
             </div>

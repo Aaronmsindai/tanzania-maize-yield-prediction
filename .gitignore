@@ -16,3 +16,11 @@ __pycache__/
 app_backup_before_merge_fix.py
 
 database_backups/
+
+# Local environment secrets
+.env.*
+!.env.example
+
+# Temporary development backups
+*.backup
+*.before-*

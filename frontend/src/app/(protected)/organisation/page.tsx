@@ -1,672 +1,607 @@
 "use client";
 
-import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
-  ArrowLeft,
   Building2,
   Users,
   ShieldCheck,
-  UserPlus,
-  Search,
-  MoreHorizontal,
-  Mail,
-  MapPin,
-  CalendarDays,
-  CheckCircle2,
   Clock3,
-  LockKeyhole,
-  Settings,
-  Trash2,
+  CheckCircle2,
+  XCircle,
+  RefreshCw,
+  Search,
+  AlertCircle,
 } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
 
 type Role =
-  | "Organisation Admin"
-  | "Credit Officer"
-  | "Loan Manager"
-  | "Auditor";
+  | "ORG_ADMIN"
+  | "CREDIT_OFFICER"
+  | "LOAN_MANAGER"
+  | "AUDITOR";
 
-type Member = {
-  id: number;
-  name: string;
-  email: string;
-  role: Role;
-  status: "Active" | "Pending" | "Suspended";
-  initials: string;
+type Profile = {
+  id: string;
+  full_name: string | null;
+  email: string | null;
 };
 
-const initialMembers: Member[] = [
-  {
-    id: 1,
-    name: "System Administrator",
-    email: "admin@demo-agricredit.co.tz",
-    role: "Organisation Admin",
-    status: "Active",
-    initials: "SA",
-  },
-  {
-    id: 2,
-    name: "Grace Mwakalinga",
-    email: "grace@demo-agricredit.co.tz",
-    role: "Credit Officer",
-    status: "Active",
-    initials: "GM",
-  },
-  {
-    id: 3,
-    name: "David Joseph",
-    email: "david@demo-agricredit.co.tz",
-    role: "Loan Manager",
-    status: "Active",
-    initials: "DJ",
-  },
-  {
-    id: 4,
-    name: "Neema Peter",
-    email: "neema@demo-agricredit.co.tz",
-    role: "Auditor",
-    status: "Pending",
-    initials: "NP",
-  },
-];
+type MemberRow = {
+  id: string;
+  organisation_id: string;
+  user_id: string;
+  role: Role;
+  status: "ACTIVE" | "INVITED" | "SUSPENDED";
+  created_at: string;
+  full_name: string | null;
+  email: string | null;
+};
 
-const roles: Role[] = [
-  "Organisation Admin",
-  "Credit Officer",
-  "Loan Manager",
-  "Auditor",
-];
+type JoinRequest = {
+  id: string;
+  organisation_id: string;
+  user_id: string;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  requested_at: string;
+  full_name: string | null;
+  email: string | null;
+};
+
+const roleLabels: Record<Role, string> = {
+  ORG_ADMIN: "Organisation Admin",
+  CREDIT_OFFICER: "Credit Officer",
+  LOAN_MANAGER: "Loan Manager",
+  AUDITOR: "Auditor",
+};
+
+const statusLabels: Record<MemberRow["status"], string> = {
+  ACTIVE: "Active",
+  INVITED: "Invited",
+  SUSPENDED: "Suspended",
+};
+
+function shortUserId(userId: string) {
+  return `${userId.slice(0, 8)}…${userId.slice(-4)}`;
+}
+
+function formatDate(value: string) {
+  return new Date(value).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
 
 export default function OrganisationPage() {
-  const [members, setMembers] = useState<Member[]>(initialMembers);
+  const supabase = createClient();
+
+  const [organisationName, setOrganisationName] = useState("Organisation");
+  const [members, setMembers] = useState<MemberRow[]>([]);
+  const [requests, setRequests] = useState<JoinRequest[]>([]);
+  const [currentRole, setCurrentRole] = useState<Role | null>(null);
   const [search, setSearch] = useState("");
-  const [showInvite, setShowInvite] = useState(false);
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [role, setRole] = useState<Role>("Credit Officer");
+  const [approvalRoles, setApprovalRoles] = useState<
+    Record<string, Exclude<Role, "ORG_ADMIN">>
+  >({});
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
+  const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const filteredMembers = members.filter((member) =>
-    `${member.name} ${member.email} ${member.role}`
-      .toLowerCase()
-      .includes(search.toLowerCase()),
-  );
+  const isAdmin = currentRole === "ORG_ADMIN";
 
-  const activeCount = members.filter(
-    (member) => member.status === "Active",
-  ).length;
-
-  function inviteMember(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
-    const cleanName = name.trim();
-    const cleanEmail = email.trim().toLowerCase();
-
-    if (!cleanName || !cleanEmail) return;
-
-    if (members.some((member) => member.email.toLowerCase() === cleanEmail)) {
-      setNotice("This email address is already in the team list.");
-      return;
+  const loadData = useCallback(async (showRefresh = false) => {
+    if (showRefresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
     }
 
-    const initials = cleanName
-      .split(" ")
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((part) => part[0].toUpperCase())
-      .join("");
+    setError("");
 
-    setMembers((current) => [
-      ...current,
-      {
-        id: Math.max(0, ...current.map((member) => member.id)) + 1,
-        name: cleanName,
-        email: cleanEmail,
-        role,
-        status: "Pending",
-        initials,
-      },
-    ]);
+    try {
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
 
-    setName("");
-    setEmail("");
-    setRole("Credit Officer");
-    setShowInvite(false);
-    setNotice("Demo team member added. No email invitation was sent.");
+      if (authError || !user) {
+        throw new Error("Your session could not be verified. Please sign in again.");
+      }
+
+      const { data: membership, error: membershipError } = await supabase
+        .from("organisation_members")
+        .select("id, organisation_id, user_id, role, status, created_at")
+        .eq("user_id", user.id)
+        .eq("status", "ACTIVE")
+        .maybeSingle();
+
+      if (membershipError) {
+        throw membershipError;
+      }
+
+      if (!membership) {
+        throw new Error("No active organisation membership was found.");
+      }
+
+      const member = membership as MemberRow;
+      setCurrentRole(member.role);
+
+      const { data: organisation, error: organisationError } = await supabase
+        .from("organisations")
+        .select("name")
+        .eq("id", member.organisation_id)
+        .maybeSingle();
+
+      if (organisationError) {
+        throw organisationError;
+      }
+
+      setOrganisationName(organisation?.name ?? "Organisation");
+
+      const { data: memberRows, error: membersError } = await supabase
+        .from("organisation_members")
+        .select("id, organisation_id, user_id, role, status, created_at")
+        .eq("organisation_id", member.organisation_id)
+        .order("created_at", { ascending: false });
+
+      if (membersError) {
+        throw membersError;
+      }
+
+      let requestRows: JoinRequest[] = [];
+
+      if (member.role === "ORG_ADMIN") {
+        const { data, error: requestsError } = await supabase
+          .from("organisation_join_requests")
+          .select("id, organisation_id, user_id, status, requested_at")
+          .eq("organisation_id", member.organisation_id)
+          .eq("status", "PENDING")
+          .order("requested_at", { ascending: true });
+
+        if (requestsError) {
+          throw requestsError;
+        }
+
+        requestRows = (data ?? []).map((request) => ({
+          ...request,
+          full_name: null,
+          email: null,
+        })) as JoinRequest[];
+      }
+
+      const memberUserIds = (memberRows ?? []).map((row) => row.user_id);
+      const requestUserIds = requestRows.map((request) => request.user_id);
+      const profileUserIds = Array.from(
+        new Set([...memberUserIds, ...requestUserIds]),
+      );
+
+      let profiles: Profile[] = [];
+
+      if (profileUserIds.length > 0) {
+        const { data: profileRows, error: profilesError } = await supabase
+          .from("profiles")
+          .select("id, full_name, email")
+          .in("id", profileUserIds);
+
+        if (profilesError) {
+          throw profilesError;
+        }
+
+        profiles = (profileRows ?? []) as Profile[];
+      }
+
+      const profileById = new Map(
+        profiles.map((profile) => [profile.id, profile]),
+      );
+
+      setMembers(
+        (memberRows ?? []).map((row) => {
+          const profile = profileById.get(row.user_id);
+
+          return {
+            ...row,
+            full_name: profile?.full_name ?? null,
+            email: profile?.email ?? null,
+          };
+        }) as MemberRow[],
+      );
+
+      setRequests(
+        requestRows.map((request) => {
+          const profile = profileById.get(request.user_id);
+
+          return {
+            ...request,
+            full_name: profile?.full_name ?? null,
+            email: profile?.email ?? null,
+          };
+        }),
+      );
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Unable to load organisation data.";
+      setError(message);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [supabase]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  async function reviewRequest(
+    requestId: string,
+    decision: "APPROVED" | "REJECTED",
+  ) {
+    setBusyRequestId(requestId);
+    setError("");
+    setNotice("");
+
+    try {
+      const selectedRole = approvalRoles[requestId] ?? "CREDIT_OFFICER";
+
+      const { error: reviewError } = await supabase.rpc(
+        "review_organisation_join_request",
+        {
+          p_request_id: requestId,
+          p_decision: decision,
+          p_role: selectedRole,
+        },
+      );
+
+      if (reviewError) {
+        throw reviewError;
+      }
+
+      setNotice(
+        decision === "APPROVED"
+          ? "The applicant has been approved and added to your organisation."
+          : "The join request has been rejected.",
+      );
+
+      await loadData(true);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to process this join request.",
+      );
+    } finally {
+      setBusyRequestId(null);
+    }
   }
 
-  function updateRole(id: number, newRole: Role) {
-    setMembers((current) =>
-      current.map((member) =>
-        member.id === id ? { ...member, role: newRole } : member,
-      ),
+  const filteredMembers = members.filter((member) => {
+    const query = search.toLowerCase();
+
+    return (
+      (member.full_name ?? "").toLowerCase().includes(query) ||
+      (member.email ?? "").toLowerCase().includes(query) ||
+      member.user_id.toLowerCase().includes(query) ||
+      roleLabels[member.role].toLowerCase().includes(query) ||
+      statusLabels[member.status].toLowerCase().includes(query)
     );
-    setNotice("Demo role updated locally. Backend permissions are not yet connected.");
-  }
+  });
 
-  function toggleStatus(id: number) {
-    setMembers((current) =>
-      current.map((member) => {
-        if (member.id !== id) return member;
+  const activeCount = members.filter(
+    (member) => member.status === "ACTIVE",
+  ).length;
 
-        return {
-          ...member,
-          status: member.status === "Suspended" ? "Active" : "Suspended",
-        };
-      }),
+  if (loading) {
+    return (
+      <main className="flex min-h-[60vh] items-center justify-center">
+        <div className="flex items-center gap-3 text-sm text-[#718078]">
+          <RefreshCw className="h-4 w-4 animate-spin" />
+          Loading organisation information...
+        </div>
+      </main>
     );
-    setNotice("Demo member status changed locally.");
-  }
-
-  function removeMember(id: number) {
-    setMembers((current) => current.filter((member) => member.id !== id));
-    setNotice("Demo member removed from this page.");
   }
 
   return (
-    <main className="min-h-screen bg-[#F6F8F7] text-[#17372B]">
-      <header className="sticky top-0 z-20 flex h-[82px] items-center justify-between border-b border-[#E5ECE7] bg-white px-5 md:px-9">
-        <div className="flex items-center gap-4">
-          <Link
-            href="/"
-            aria-label="Back to dashboard"
-            className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#DCE8E0] text-[#527565] transition hover:bg-[#F3F8F4]"
-          >
-            <ArrowLeft size={20} />
-          </Link>
-          <div>
-            <p className="text-sm text-[#8A9C91]">Workspace / Organisation</p>
-            <h1 className="text-xl font-bold text-[#17372B]">
-              Organisation Management
-            </h1>
+    <main className="mx-auto w-full max-w-7xl space-y-8 px-4 py-8 sm:px-6 lg:px-8">
+      <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <div className="mb-2 flex items-center gap-2 text-sm text-[#718078]">
+            <Building2 className="h-4 w-4" />
+            Organisation settings
           </div>
+
+          <h1 className="text-2xl font-bold tracking-tight text-[#172B25]">
+            {organisationName}
+          </h1>
+
+          <p className="mt-1 text-sm text-[#718078]">
+            Manage organisation membership and access requests.
+          </p>
         </div>
 
-        <div className="hidden items-center gap-3 sm:flex">
-          <span className="rounded-xl border border-[#DCE8E0] px-4 py-3 text-sm text-[#668071]">
-            Demo Lending Institution
-          </span>
-          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#E4F0E8] font-bold text-[#16734D]">
-            AO
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={() => void loadData(true)}
+          disabled={refreshing}
+          className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#DCE5DF] bg-white px-4 py-2.5 text-sm font-semibold text-[#29463A] transition hover:bg-[#F6F8F7] disabled:opacity-50"
+        >
+          <RefreshCw
+            className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
+          />
+          Refresh
+        </button>
       </header>
 
-      <div className="mx-auto max-w-[1500px] space-y-7 p-5 md:p-8">
-        <section className="flex flex-col justify-between gap-5 md:flex-row md:items-end">
-          <div>
-            <p className="mb-3 text-xs font-bold uppercase tracking-[2px] text-[#16865B]">
-              <span className="mr-2">●</span> Administration
-            </p>
-            <h2 className="text-3xl font-bold tracking-tight md:text-4xl">
-              Organisation Management
-            </h2>
-            <p className="mt-2 text-sm text-[#809489]">
-              Manage your institution, team members and access roles.
-            </p>
-          </div>
-
-          <button
-            onClick={() => {
-              setShowInvite((current) => !current);
-              setNotice("");
-            }}
-            className="flex items-center justify-center gap-2 rounded-xl bg-[#126B4A] px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0D593D]"
-          >
-            <UserPlus size={17} />
-            Add team member
-          </button>
-        </section>
-
-        {notice && (
-          <div className="flex items-start gap-2 rounded-xl border border-[#D7E9DD] bg-[#EDF7F0] px-4 py-3 text-sm text-[#326B4D]">
-            <CheckCircle2 size={17} className="mt-0.5 shrink-0" />
-            {notice}
-          </div>
-        )}
-
-        {showInvite && (
-          <section className="rounded-2xl border border-[#DCE8E0] bg-white p-6 shadow-sm">
-            <div className="mb-5">
-              <h3 className="text-lg font-bold">Add a team member</h3>
-              <p className="mt-1 text-sm text-[#819388]">
-                Add a demonstration team record and choose its role.
-              </p>
-            </div>
-
-            <form
-              onSubmit={inviteMember}
-              className="grid gap-4 md:grid-cols-2 xl:grid-cols-4"
-            >
-              <label className="text-sm font-medium text-[#52695C]">
-                Full name
-                <input
-                  required
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  placeholder="Enter full name"
-                  className="mt-2 w-full rounded-xl border border-[#DCE8E0] px-3 py-3 font-normal outline-none focus:border-[#16865B]"
-                />
-              </label>
-
-              <label className="text-sm font-medium text-[#52695C]">
-                Email address
-                <input
-                  required
-                  type="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  placeholder="name@institution.co.tz"
-                  className="mt-2 w-full rounded-xl border border-[#DCE8E0] px-3 py-3 font-normal outline-none focus:border-[#16865B]"
-                />
-              </label>
-
-              <label className="text-sm font-medium text-[#52695C]">
-                Access role
-                <select
-                  value={role}
-                  onChange={(event) => setRole(event.target.value as Role)}
-                  className="mt-2 w-full rounded-xl border border-[#DCE8E0] bg-white px-3 py-3 outline-none focus:border-[#16865B]"
-                >
-                  {roles.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <div className="flex items-end gap-2">
-                <button
-                  type="submit"
-                  className="flex-1 rounded-xl bg-[#126B4A] px-4 py-3 text-sm font-semibold text-white hover:bg-[#0D593D]"
-                >
-                  Add member
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowInvite(false)}
-                  className="rounded-xl border border-[#DCE8E0] px-4 py-3 text-sm text-[#61776A] hover:bg-[#F5F8F6]"
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          </section>
-        )}
-
-        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard
-            label="Team members"
-            value={String(members.length)}
-            note="People listed in this workspace"
-            icon={<Users size={20} />}
-            color="green"
-          />
-          <StatCard
-            label="Active members"
-            value={String(activeCount)}
-            note="Currently marked active"
-            icon={<CheckCircle2 size={20} />}
-            color="blue"
-          />
-          <StatCard
-            label="Pending invitations"
-            value={String(
-              members.filter((member) => member.status === "Pending").length,
-            )}
-            note="Awaiting account activation"
-            icon={<Clock3 size={20} />}
-            color="orange"
-          />
-          <StatCard
-            label="Access roles"
-            value="4"
-            note="Demonstration role categories"
-            icon={<ShieldCheck size={20} />}
-            color="purple"
-          />
-        </section>
-
-        <section className="grid gap-6 xl:grid-cols-[1.5fr_1fr]">
-          <div className="rounded-2xl border border-[#E0EAE3] bg-white p-6 shadow-sm">
-            <div className="mb-6 flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#EAF4EE] text-[#16865B]">
-                <Building2 size={21} />
-              </div>
-              <div>
-                <h3 className="font-bold">Institution profile</h3>
-                <p className="text-sm text-[#8A9C91]">
-                  Organisation information
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-5">
-              <div>
-                <p className="text-xs font-medium text-[#91A096]">
-                  ORGANISATION NAME
-                </p>
-                <p className="mt-1 font-semibold">
-                  Demo Lending Institution
-                </p>
-              </div>
-
-              <div className="grid gap-5 sm:grid-cols-2">
-                <div>
-                  <p className="text-xs font-medium text-[#91A096]">
-                    ORGANISATION TYPE
-                  </p>
-                  <p className="mt-1 text-sm font-medium">
-                    Agricultural lender
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-medium text-[#91A096]">
-                    COUNTRY
-                  </p>
-                  <p className="mt-1 flex items-center gap-2 text-sm font-medium">
-                    <MapPin size={15} className="text-[#16865B]" />
-                    Tanzania
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-medium text-[#91A096]">
-                    CONTACT EMAIL
-                  </p>
-                  <p className="mt-1 flex items-center gap-2 text-sm font-medium">
-                    <Mail size={15} className="text-[#16865B]" />
-                    admin@demo-agricredit.co.tz
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-medium text-[#91A096]">
-                    WORKSPACE CREATED
-                  </p>
-                  <p className="mt-1 flex items-center gap-2 text-sm font-medium">
-                    <CalendarDays size={15} className="text-[#16865B]" />
-                    Demonstration workspace
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-6 rounded-xl border border-dashed border-[#D8E6DC] bg-[#F8FBF9] p-4">
-              <p className="text-xs leading-relaxed text-[#71877A]">
-                Organisation profile editing and verification will be enabled
-                when the backend organisation settings API is connected.
-              </p>
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-[#E0EAE3] bg-white p-6 shadow-sm">
-            <div className="mb-5 flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#5576D9]">
-                <LockKeyhole size={21} />
-              </div>
-              <div>
-                <h3 className="font-bold">Security overview</h3>
-                <p className="text-sm text-[#8A9C91]">
-                  Workspace readiness
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-4">
-              <SecurityItem
-                title="Role categories"
-                detail="Demonstration roles configured"
-                status="Demo"
-              />
-              <SecurityItem
-                title="User authentication"
-                detail="Production authentication not connected"
-                status="Pending"
-              />
-              <SecurityItem
-                title="Organisation isolation"
-                detail="Server-side tenant protection not connected"
-                status="Pending"
-              />
-              <SecurityItem
-                title="Audit logging"
-                detail="Backend audit integration required"
-                status="Pending"
-              />
-            </div>
-
-            <div className="mt-5 rounded-xl bg-[#FFF8EB] p-4">
-              <p className="text-xs leading-relaxed text-[#946B2D]">
-                This is a demonstration interface. Changing a role here does
-                not grant or revoke real system permissions.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        <section className="overflow-hidden rounded-2xl border border-[#E0EAE3] bg-white shadow-sm">
-          <div className="flex flex-col justify-between gap-4 border-b border-[#EDF2EE] p-6 md:flex-row md:items-center">
-            <div>
-              <h3 className="font-bold">Team members and access</h3>
-              <p className="mt-1 text-sm text-[#8A9C91]">
-                View members and manage their demonstration roles.
-              </p>
-            </div>
-
-            <div className="relative w-full md:max-w-[290px]">
-              <Search
-                size={17}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-[#94A49A]"
-              />
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search team members..."
-                className="w-full rounded-xl border border-[#DCE8E0] py-3 pl-10 pr-4 text-sm outline-none focus:border-[#16865B]"
-              />
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[850px] text-left">
-              <thead className="bg-[#F8FAF8] text-[11px] uppercase tracking-wider text-[#91A096]">
-                <tr>
-                  <th className="px-6 py-4 font-semibold">Team member</th>
-                  <th className="px-6 py-4 font-semibold">Access role</th>
-                  <th className="px-6 py-4 font-semibold">Status</th>
-                  <th className="px-6 py-4 text-right font-semibold">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EDF2EE]">
-                {filteredMembers.map((member) => (
-                  <tr key={member.id} className="hover:bg-[#FBFCFB]">
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-3">
-                        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EAF4EE] text-xs font-bold text-[#16734D]">
-                          {member.initials}
-                        </div>
-                        <div>
-                          <p className="text-sm font-semibold">
-                            {member.name}
-                          </p>
-                          <p className="mt-1 text-xs text-[#91A096]">
-                            {member.email}
-                          </p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <select
-                        value={member.role}
-                        onChange={(event) =>
-                          updateRole(member.id, event.target.value as Role)
-                        }
-                        className="rounded-lg border border-[#E1EAE3] bg-white px-3 py-2 text-xs text-[#536B5D] outline-none focus:border-[#16865B]"
-                      >
-                        {roles.map((item) => (
-                          <option key={item} value={item}>
-                            {item}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td className="px-6 py-4">
-                      <StatusPill status={member.status} />
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="flex items-center justify-end gap-2">
-                        <button
-                          onClick={() => toggleStatus(member.id)}
-                          className="rounded-lg border border-[#E1EAE3] px-3 py-2 text-xs font-medium text-[#61776A] hover:bg-[#F4F8F5]"
-                        >
-                          {member.status === "Suspended"
-                            ? "Activate"
-                            : "Suspend"}
-                        </button>
-                        <button
-                          onClick={() => removeMember(member.id)}
-                          aria-label={`Remove ${member.name}`}
-                          className="rounded-lg p-2 text-[#A17B7B] hover:bg-[#FFF1F1]"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                        <button
-                          aria-label={`More options for ${member.name}`}
-                          onClick={() =>
-                            setNotice(
-                              "Additional member options will be available after backend integration.",
-                            )
-                          }
-                          className="rounded-lg p-2 text-[#8A9C91] hover:bg-[#F4F8F5]"
-                        >
-                          <MoreHorizontal size={17} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-
-                {filteredMembers.length === 0 && (
-                  <tr>
-                    <td
-                      colSpan={4}
-                      className="px-6 py-12 text-center text-sm text-[#91A096]"
-                    >
-                      No team members match your search.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="border-t border-[#EDF2EE] px-6 py-4 text-xs text-[#91A096]">
-            Showing {filteredMembers.length} of {members.length} team members
-          </div>
-        </section>
-
-        <section className="flex flex-col gap-3 rounded-2xl border border-[#E0EAE3] bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F0F5F1] text-[#648273]">
-              <Settings size={19} />
-            </div>
-            <div>
-              <p className="text-sm font-semibold">More organisation settings</p>
-              <p className="text-xs text-[#91A096]">
-                Billing, subscription and institution verification.
-              </p>
-            </div>
-          </div>
-          <span className="text-xs font-semibold text-[#9AA89F]">
-            COMING IN A FUTURE RELEASE
-          </span>
-        </section>
-
-        <p className="pb-4 text-center text-xs text-[#9AA89F]">
-          AGRICREDIT PRO · DEMONSTRATION WORKSPACE · NOT CONNECTED TO LIVE
-          ORGANISATION DATA
-        </p>
-      </div>
-    </main>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  note,
-  icon,
-  color,
-}: {
-  label: string;
-  value: string;
-  note: string;
-  icon: React.ReactNode;
-  color: "green" | "blue" | "orange" | "purple";
-}) {
-  const colors = {
-    green: "bg-[#EAF4EE] text-[#16865B]",
-    blue: "bg-[#EDF2FF] text-[#5576D9]",
-    orange: "bg-[#FFF3E6] text-[#D98625]",
-    purple: "bg-[#F3ECFF] text-[#9060D5]",
-  };
-
-  return (
-    <div className="rounded-2xl border border-[#E0EAE3] bg-white p-6 shadow-sm">
-      <div className="flex items-center justify-between">
-        <p className="text-sm text-[#82968A]">{label}</p>
-        <div className={`flex h-11 w-11 items-center justify-center rounded-xl ${colors[color]}`}>
-          {icon}
+      {error && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+        >
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+          <p>{error}</p>
         </div>
-      </div>
-      <p className="mt-5 text-3xl font-bold tracking-tight">{value}</p>
-      <p className="mt-2 text-xs text-[#91A096]">{note}</p>
-    </div>
-  );
-}
+      )}
 
-function SecurityItem({
-  title,
-  detail,
-  status,
-}: {
-  title: string;
-  detail: string;
-  status: "Demo" | "Pending";
-}) {
-  return (
-    <div className="flex items-start justify-between gap-3 border-b border-[#EDF2EE] pb-4 last:border-0 last:pb-0">
-      <div>
-        <p className="text-sm font-semibold">{title}</p>
-        <p className="mt-1 text-xs leading-relaxed text-[#91A096]">
-          {detail}
-        </p>
-      </div>
-      <span
-        className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ${
-          status === "Demo"
-            ? "bg-[#EDF5EF] text-[#397451]"
-            : "bg-[#FFF4E5] text-[#A56D25]"
-        }`}
-      >
-        {status}
-      </span>
-    </div>
-  );
-}
+      {notice && (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-800"
+        >
+          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
+          <p>{notice}</p>
+        </div>
+      )}
 
-function StatusPill({ status }: { status: Member["status"] }) {
-  const styles = {
-    Active: "bg-[#EAF5ED] text-[#368052]",
-    Pending: "bg-[#FFF5E7] text-[#A8752D]",
-    Suspended: "bg-[#FFF0F0] text-[#B45C5C]",
-  };
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="rounded-2xl border border-[#E3EAE5] bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium text-[#718078]">
+              Total members
+            </span>
+            <Users className="h-5 w-5 text-[#557765]" />
+          </div>
+          <p className="mt-3 text-3xl font-bold text-[#172B25]">
+            {members.length}
+          </p>
+          <p className="mt-1 text-xs text-[#87938C]">
+            Registered organisation memberships
+          </p>
+        </div>
 
-  return (
-    <span className={`inline-flex rounded-full px-3 py-1.5 text-xs font-semibold ${styles[status]}`}>
-      {status}
-    </span>
+        <div className="rounded-2xl border border-[#E3EAE5] bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium text-[#718078]">
+              Active members
+            </span>
+            <ShieldCheck className="h-5 w-5 text-[#557765]" />
+          </div>
+          <p className="mt-3 text-3xl font-bold text-[#172B25]">
+            {activeCount}
+          </p>
+          <p className="mt-1 text-xs text-[#87938C]">
+            Members with active access
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#E3EAE5] bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium text-[#718078]">
+              Pending requests
+            </span>
+            <Clock3 className="h-5 w-5 text-[#B17A35]" />
+          </div>
+          <p className="mt-3 text-3xl font-bold text-[#172B25]">
+            {isAdmin ? requests.length : "—"}
+          </p>
+          <p className="mt-1 text-xs text-[#87938C]">
+            {isAdmin
+              ? "Awaiting your review"
+              : "Visible to organisation admins"}
+          </p>
+        </div>
+      </section>
+
+      {isAdmin && (
+        <section className="overflow-hidden rounded-2xl border border-[#E3EAE5] bg-white shadow-sm">
+          <div className="border-b border-[#E9EEEA] px-5 py-5 sm:px-6">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F1F5F2]">
+                <Clock3 className="h-5 w-5 text-[#557765]" />
+              </div>
+              <div>
+                <h2 className="font-semibold text-[#172B25]">
+                  Join requests
+                </h2>
+                <p className="mt-0.5 text-sm text-[#718078]">
+                  Review people requesting access to this organisation.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {requests.length === 0 ? (
+            <div className="px-6 py-10 text-center">
+              <CheckCircle2 className="mx-auto h-8 w-8 text-[#8A9B90]" />
+              <p className="mt-3 font-medium text-[#29463A]">
+                No pending requests
+              </p>
+              <p className="mt-1 text-sm text-[#87938C]">
+                New requests will appear here.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-[#E9EEEA]">
+              {requests.map((request) => (
+                <div
+                  key={request.id}
+                  className="flex flex-col gap-4 px-5 py-5 sm:px-6 lg:flex-row lg:items-center lg:justify-between"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold text-[#172B25]">
+                      {request.full_name || "Name not provided"}
+                    </p>
+                    <p className="mt-1 break-all text-sm text-[#52645A]">
+                      {request.email || "Email unavailable"}
+                    </p>
+                    <p className="mt-1 text-xs text-[#87938C]">
+                      Requested {formatDate(request.requested_at)}
+                    </p>
+                    <p className="mt-1 break-all text-xs text-[#A0AAA4]">
+                      User ID: {shortUserId(request.user_id)}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <select
+                      aria-label="Role to assign on approval"
+                      value={
+                        approvalRoles[request.id] ?? "CREDIT_OFFICER"
+                      }
+                      onChange={(event) =>
+                        setApprovalRoles((previous) => ({
+                          ...previous,
+                          [request.id]: event.target.value as Exclude<
+                            Role,
+                            "ORG_ADMIN"
+                          >,
+                        }))
+                      }
+                      disabled={busyRequestId === request.id}
+                      className="rounded-lg border border-[#DCE5DF] bg-white px-3 py-2.5 text-sm text-[#29463A] outline-none focus:border-[#557765]"
+                    >
+                      <option value="CREDIT_OFFICER">Credit Officer</option>
+                      <option value="LOAN_MANAGER">Loan Manager</option>
+                      <option value="AUDITOR">Auditor</option>
+                    </select>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void reviewRequest(request.id, "APPROVED")
+                      }
+                      disabled={busyRequestId === request.id}
+                      className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#172B25] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#29463A] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      {busyRequestId === request.id
+                        ? "Processing..."
+                        : "Approve"}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void reviewRequest(request.id, "REJECTED")
+                      }
+                      disabled={busyRequestId === request.id}
+                      className="inline-flex items-center justify-center gap-2 rounded-lg border border-red-200 px-4 py-2.5 text-sm font-semibold text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <XCircle className="h-4 w-4" />
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      <section className="overflow-hidden rounded-2xl border border-[#E3EAE5] bg-white shadow-sm">
+        <div className="flex flex-col gap-4 border-b border-[#E9EEEA] px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <div>
+            <h2 className="font-semibold text-[#172B25]">
+              Organisation members
+            </h2>
+            <p className="mt-1 text-sm text-[#718078]">
+              Membership records and assigned access levels.
+            </p>
+          </div>
+
+          <div className="relative w-full sm:max-w-xs">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#87938C]" />
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search members..."
+              className="w-full rounded-xl border border-[#DCE5DF] bg-white py-2.5 pl-9 pr-3 text-sm text-[#29463A] outline-none placeholder:text-[#A0AAA4] focus:border-[#557765]"
+            />
+          </div>
+        </div>
+
+        {filteredMembers.length === 0 ? (
+          <div className="px-6 py-10 text-center text-sm text-[#87938C]">
+            {members.length === 0
+              ? "No membership records were found."
+              : "No members match your search."}
+          </div>
+        ) : (
+          <>
+            <div className="hidden grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,0.8fr)] gap-4 bg-[#F8FAF8] px-6 py-3 text-xs font-semibold uppercase tracking-wide text-[#87938C] md:grid">
+              <span>Member</span>
+              <span>Role</span>
+              <span>Status</span>
+              <span>Joined</span>
+            </div>
+
+            <div className="divide-y divide-[#E9EEEA]">
+              {filteredMembers.map((member) => (
+                <div
+                  key={member.id}
+                  className="grid gap-3 px-5 py-4 sm:px-6 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,0.8fr)] md:items-center md:gap-4"
+                >
+                  <div className="min-w-0">
+                    <p className="font-medium text-[#29463A]">
+                      {member.full_name || "Name not provided"}
+                    </p>
+                    <p className="mt-1 break-all text-sm text-[#52645A]">
+                      {member.email || "Email unavailable"}
+                    </p>
+                    <p className="mt-1 break-all text-xs text-[#A0AAA4]">
+                      User ID: {shortUserId(member.user_id)}
+                    </p>
+                  </div>
+
+                  <div>
+                    <span className="text-xs text-[#87938C] md:hidden">
+                      Role:{" "}
+                    </span>
+                    <span className="text-sm text-[#52645A]">
+                      {roleLabels[member.role]}
+                    </span>
+                  </div>
+
+                  <div>
+                    <span
+                      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${
+                        member.status === "ACTIVE"
+                          ? "bg-green-50 text-green-700"
+                          : member.status === "SUSPENDED"
+                            ? "bg-red-50 text-red-700"
+                            : "bg-amber-50 text-amber-700"
+                      }`}
+                    >
+                      {statusLabels[member.status]}
+                    </span>
+                  </div>
+
+                  <div className="text-sm text-[#718078]">
+                    {formatDate(member.created_at)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </section>
+
+      <p className="text-xs leading-5 text-[#87938C]">
+        Member profile details are retrieved from the secured organisation
+        directory. Profile visibility is enforced by Supabase row-level
+        security and the organisation membership policies.
+      </p>
+    </main>
   );
 }

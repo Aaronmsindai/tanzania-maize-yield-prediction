@@ -9,3 +9,5 @@ sqlalchemy
 psycopg[binary]
 openpyxl
 reportlab
+
+supabase

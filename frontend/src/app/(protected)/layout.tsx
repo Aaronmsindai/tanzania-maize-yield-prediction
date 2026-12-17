@@ -1,4 +1,5 @@
 import { Suspense, type ReactNode } from "react";
+import { io } from "next/cache";
 import { verifySession } from "@/lib/auth/dal";
 
 export default function ProtectedLayout({
@@ -26,6 +27,7 @@ async function AuthenticatedContent({
 }: {
   children: ReactNode;
 }) {
+  await io();
   await verifySession();
 
   return children;

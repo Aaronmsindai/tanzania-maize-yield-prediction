@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -19,15 +19,19 @@ import {
   Calculator,
   ChevronDown,
 } from "lucide-react";
+import LogoutButton from "@/components/auth/logout-button";
+import { createClient } from "@/lib/supabase/client";
 
 type ApplicationStatus =
   | "Submitted"
   | "Under review"
   | "Needs information"
   | "Approved"
-  | "Rejected";
+  | "Rejected"
+  | "Disbursed";
 
 type Application = {
+  databaseId: number;
   id: string;
   farmer: string;
   farmerId: string;
@@ -41,83 +45,53 @@ type Application = {
   expenses: number;
   status: ApplicationStatus;
   date: string;
+  purpose?: string;
+  season?: string;
+  notes?: string;
+  initialDecision?: string | null;
 };
 
-const initialApplications: Application[] = [
-  {
-    id: "APP-2026-001",
-    farmer: "John Michael",
-    farmerId: "FMR-0001",
-    region: "Mbeya",
-    crop: "Maize",
-    farmSize: 4.5,
-    amount: 2500000,
-    term: 12,
-    interest: 15,
-    revenue: 5200000,
-    expenses: 2100000,
-    status: "Under review",
-    date: "14 Dec 2026",
-  },
-  {
-    id: "APP-2026-002",
-    farmer: "Grace Joseph",
-    farmerId: "FMR-0002",
-    region: "Arusha",
-    crop: "Beans",
-    farmSize: 2.8,
-    amount: 1200000,
-    term: 9,
-    interest: 15,
-    revenue: 2800000,
-    expenses: 1100000,
-    status: "Submitted",
-    date: "13 Dec 2026",
-  },
-  {
-    id: "APP-2026-003",
-    farmer: "Peter Emmanuel",
-    farmerId: "FMR-0003",
-    region: "Geita",
-    crop: "Maize",
-    farmSize: 6.2,
-    amount: 3500000,
-    term: 12,
-    interest: 15,
-    revenue: 6100000,
-    expenses: 2800000,
-    status: "Needs information",
-    date: "12 Dec 2026",
-  },
-  {
-    id: "APP-2026-004",
-    farmer: "Mary Andrew",
-    farmerId: "FMR-0004",
-    region: "Mbeya",
-    crop: "Coffee",
-    farmSize: 1.9,
-    amount: 900000,
-    term: 12,
-    interest: 15,
-    revenue: 2200000,
-    expenses: 850000,
-    status: "Approved",
-    date: "10 Dec 2026",
-  },
-];
+type DecisionHistoryRow = {
+  id: number;
+  previous_status: string | null;
+  new_status: string;
+  officer: string;
+  comment: string | null;
+  created_at: string;
+  initial_assessment_decision: string | null;
+  override_justification: string | null;
+};
 
-const farmerOptions = [
-  { id: "FMR-016016", name: "James Mwakyusa", region: "Mbeya", size: 1.5, crop: "Maize" },
-  { id: "FMR-0001", name: "John Michael", region: "Mbeya", size: 4.5, crop: "Maize" },
-  { id: "FMR-0002", name: "Grace Joseph", region: "Arusha", size: 2.8, crop: "Beans" },
-  { id: "FMR-0003", name: "Peter Emmanuel", region: "Geita", size: 6.2, crop: "Maize" },
-  { id: "FMR-0004", name: "Mary Andrew", region: "Mbeya", size: 1.9, crop: "Coffee" },
-  { id: "FMR-0005", name: "David Charles", region: "Mwanza", size: 3.6, crop: "Rice" },
-  { id: "FMR-0006", name: "Sarah Daniel", region: "Geita", size: 5.1, crop: "Maize" },
-];
+type FarmerOption = {
+  id: number;
+  farmer_code: string;
+  full_name: string;
+  region: string;
+  farm_size_ha: number | null;
+  primary_crop: string | null;
+};
+
+type ApplicationRow = {
+  id: number;
+  date: string | null;
+  region: string | null;
+  area_ha: number | null;
+  loan_amount: number | null;
+  expected_revenue: number | null;
+  interest_rate: number | null;
+  total_expenses: number | null;
+  term_months: number | null;
+  farmer_id: number | null;
+  workflow_status: string;
+  decision: string | null;
+  initial_assessment_decision: string | null;
+  loan_purpose: string | null;
+  season: string | null;
+  notes: string | null;
+};
 
 const emptyForm = {
-  farmerId: "FMR-016016",
+  farmerId: "",
   amount: "1000000",
   term: "12",
   interest: "15",
@@ -139,6 +113,7 @@ function money(value: number) {
 function statusClass(status: ApplicationStatus) {
   switch (status) {
     case "Approved":
+    case "Disbursed":
       return "bg-emerald-50 text-emerald-700";
     case "Rejected":
       return "bg-red-50 text-red-700";
@@ -151,17 +126,225 @@ function statusClass(status: ApplicationStatus) {
   }
 }
 
+function mapWorkflowStatus(value: string): ApplicationStatus {
+  switch (value?.toUpperCase()) {
+    case "UNDER_REVIEW":
+      return "Under review";
+    case "NEEDS_INFORMATION":
+      return "Needs information";
+    case "APPROVED":
+      return "Approved";
+    case "DISBURSED":
+      return "Disbursed";
+    case "REJECTED":
+      return "Rejected";
+    case "PENDING_REVIEW":
+    default:
+      return "Submitted";
+  }
+}
+
+function formatApplicationDate(value: string | null) {
+  if (!value) return "Date not recorded";
+
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+
+  return parsed.toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function mapDatabaseApplication(
+  row: ApplicationRow,
+  farmer?: FarmerOption
+): Application {
+  return {
+    databaseId: row.id,
+    id: `APP-${row.id}`,
+    farmer: farmer?.full_name ?? "Unlinked legacy application",
+    farmerId: farmer?.farmer_code ?? "Not linked",
+    region: farmer?.region ?? row.region ?? "Not recorded",
+    crop: farmer?.primary_crop ?? "Not recorded",
+    farmSize: Number(farmer?.farm_size_ha ?? row.area_ha ?? 0),
+    amount: Number(row.loan_amount ?? 0),
+    term: Number(row.term_months ?? 0),
+    interest: Number(row.interest_rate ?? 0),
+    revenue: Number(row.expected_revenue ?? 0),
+    expenses: Number(row.total_expenses ?? 0),
+    status: mapWorkflowStatus(row.workflow_status),
+    date: formatApplicationDate(row.date),
+    purpose: row.loan_purpose ?? undefined,
+    season: row.season ?? undefined,
+    notes: row.notes ?? undefined,
+    initialDecision: row.initial_assessment_decision ?? row.decision,
+  };
+}
+
 export default function ApplicationsPage() {
-  const [applications, setApplications] = useState(initialApplications);
+  const supabase = useMemo(() => createClient(), []);
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [farmers, setFarmers] = useState<FarmerOption[]>([]);
+  const [organisationId, setOrganisationId] = useState<string | null>(null);
+  const [organisationRole, setOrganisationRole] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All statuses");
   const [showForm, setShowForm] = useState(false);
   const [selected, setSelected] = useState<Application | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState("");
+  const [reviewComment, setReviewComment] = useState("");
+  const [overrideJustification, setOverrideJustification] = useState("");
+  const [reviewSaving, setReviewSaving] = useState(false);
+  const [workflowError, setWorkflowError] = useState("");
+  const [history, setHistory] = useState<DecisionHistoryRow[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [loanStartDate, setLoanStartDate] = useState(
+    new Date().toISOString().slice(0, 10)
+  );
 
-  const selectedFarmer = farmerOptions.find(
-    (farmer) => farmer.id === form.farmerId
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadApplications() {
+      try {
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+
+        if (userError || !user) {
+          throw new Error("Your session could not be verified. Please sign in again.");
+        }
+
+        const { data: membership, error: membershipError } = await supabase
+          .from("organisation_members")
+          .select("organisation_id, role")
+          .eq("user_id", user.id)
+          .eq("status", "ACTIVE")
+          .maybeSingle();
+
+        if (membershipError) {
+          throw new Error("Unable to load your organisation membership.");
+        }
+
+        if (!membership) {
+          throw new Error("You do not have an active organisation membership.");
+        }
+
+        const orgId = membership.organisation_id;
+
+        const [farmerResult, applicationResult] = await Promise.all([
+          supabase
+            .from("farmers")
+            .select("id, farmer_code, full_name, region, farm_size_ha, primary_crop")
+            .eq("organisation_id", orgId)
+            .order("created_at", { ascending: false }),
+          supabase
+            .from("loan_applications")
+            .select(
+              "id, date, region, area_ha, loan_amount, expected_revenue, interest_rate, total_expenses, term_months, farmer_id, workflow_status, decision, initial_assessment_decision, loan_purpose, season, notes"
+            )
+            .eq("organisation_id", orgId)
+            .order("date", { ascending: false }),
+        ]);
+
+        if (farmerResult.error) {
+          throw new Error(`Unable to load registered farmers: ${farmerResult.error.message}`);
+        }
+
+        if (applicationResult.error) {
+          throw new Error(`Unable to load applications: ${applicationResult.error.message}`);
+        }
+
+        const loadedFarmers = (farmerResult.data ?? []) as FarmerOption[];
+        const farmerById = new Map(
+          loadedFarmers.map((farmer) => [farmer.id, farmer])
+        );
+
+        const loadedApplications = ((applicationResult.data ?? []) as ApplicationRow[])
+          .map((row) =>
+            mapDatabaseApplication(
+              row,
+              row.farmer_id ? farmerById.get(row.farmer_id) : undefined
+            )
+          );
+
+        if (!cancelled) {
+          setOrganisationId(orgId);
+          setOrganisationRole(membership.role);
+          setFarmers(loadedFarmers);
+          setApplications(loadedApplications);
+          setForm((current) => ({
+            ...current,
+            farmerId: current.farmerId || String(loadedFarmers[0]?.id ?? ""),
+          }));
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setLoadError(
+            err instanceof Error ? err.message : "Unable to load application records."
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    loadApplications();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [supabase]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadDecisionHistory() {
+      if (!selected || !organisationId) {
+        setHistory([]);
+        return;
+      }
+
+      setHistoryLoading(true);
+      setWorkflowError("");
+
+      const { data, error: historyError } = await supabase
+        .from("application_decision_history")
+        .select(
+          "id, previous_status, new_status, officer, comment, created_at, initial_assessment_decision, override_justification"
+        )
+        .eq("organisation_id", organisationId)
+        .eq("application_id", selected.databaseId)
+        .order("created_at", { ascending: false });
+
+      if (cancelled) return;
+
+      if (historyError) {
+        setWorkflowError(`Unable to load decision history: ${historyError.message}`);
+        setHistory([]);
+      } else {
+        setHistory((data ?? []) as DecisionHistoryRow[]);
+      }
+
+      setHistoryLoading(false);
+    }
+
+    loadDecisionHistory();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selected, organisationId, supabase]);
+
+  const selectedFarmer = farmers.find(
+    (farmer) => String(farmer.id) === form.farmerId
   );
 
   const amount = Number(form.amount) || 0;
@@ -214,12 +397,17 @@ export default function ApplicationsPage() {
     0
   );
 
-  function submitApplication(event: FormEvent<HTMLFormElement>) {
+  async function submitApplication(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
 
+    if (!organisationId) {
+      setError("Your active organisation could not be verified. Please reload the page.");
+      return;
+    }
+
     if (!selectedFarmer) {
-      setError("Please select a registered farmer.");
+      setError("Please select a registered farmer from your organisation.");
       return;
     }
 
@@ -227,6 +415,7 @@ export default function ApplicationsPage() {
       amount <= 0 ||
       term <= 0 ||
       interest < 0 ||
+      interest > 100 ||
       revenue < 0 ||
       expenses < 0
     ) {
@@ -241,31 +430,174 @@ export default function ApplicationsPage() {
       return;
     }
 
-    const newApplication: Application = {
-      id: `APP-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}`,
-      farmer: selectedFarmer.name,
-      farmerId: selectedFarmer.id,
-      region: selectedFarmer.region,
-      crop: selectedFarmer.crop,
-      farmSize: selectedFarmer.size,
-      amount,
-      term,
-      interest,
-      revenue,
-      expenses,
-      status: "Submitted",
-      date: new Date().toLocaleDateString("en-GB", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      }),
-    };
+    setSaving(true);
 
-    setApplications((current) => [newApplication, ...current]);
-    setShowForm(false);
-    setForm(emptyForm);
-    setSearch("");
-    setFilter("All statuses");
+    try {
+      const { data, error: insertError } = await supabase
+        .from("loan_applications")
+        .insert({
+          organisation_id: organisationId,
+          farmer_id: selectedFarmer.id,
+          date: new Date().toISOString(),
+          region: selectedFarmer.region,
+          area_ha: selectedFarmer.farm_size_ha,
+          loan_amount: amount,
+          expected_revenue: revenue,
+          interest_rate: interest,
+          total_expenses: expenses,
+          net_farm_income: netIncome,
+          estimated_repayment: totalRepayment,
+          repayment_coverage: coverage,
+          term_months: term,
+          loan_purpose: form.purpose,
+          season: form.season.trim() || null,
+          notes: form.notes.trim() || null,
+          workflow_status: "PENDING_REVIEW",
+          decision_reason: "Awaiting formal officer review.",
+        })
+        .select(
+          "id, date, region, area_ha, loan_amount, expected_revenue, interest_rate, total_expenses, term_months, farmer_id, workflow_status, decision, initial_assessment_decision, loan_purpose, season, notes"
+        )
+        .single();
+
+      if (insertError) {
+        throw new Error(insertError.message);
+      }
+
+      const savedApplication = mapDatabaseApplication(
+        data as ApplicationRow,
+        selectedFarmer
+      );
+
+      setApplications((current) => [savedApplication, ...current]);
+      setShowForm(false);
+      setForm({
+        ...emptyForm,
+        farmerId: String(farmers[0]?.id ?? ""),
+      });
+      setSearch("");
+      setFilter("All statuses");
+      setSelected(savedApplication);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? `Unable to save application: ${err.message}`
+          : "Unable to save this application."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function refreshSelectedApplication() {
+    if (!selected || !organisationId) return;
+
+    const { data, error: refreshError } = await supabase
+      .from("loan_applications")
+      .select(
+        "id, date, region, area_ha, loan_amount, expected_revenue, interest_rate, total_expenses, term_months, farmer_id, workflow_status, decision, initial_assessment_decision, loan_purpose, season, notes"
+      )
+      .eq("organisation_id", organisationId)
+      .eq("id", selected.databaseId)
+      .single();
+
+    if (refreshError) {
+      throw new Error(`Action succeeded, but the application could not be refreshed: ${refreshError.message}`);
+    }
+
+    const farmer = farmers.find((item) => item.id === data.farmer_id);
+    const updated = mapDatabaseApplication(data as ApplicationRow, farmer);
+
+    setApplications((current) =>
+      current.map((item) =>
+        item.databaseId === updated.databaseId ? updated : item
+      )
+    );
+    setSelected(updated);
+  }
+
+  async function reviewApplication(decision: "APPROVED" | "REJECTED" | "NEEDS_INFORMATION") {
+    if (!selected) return;
+
+    setWorkflowError("");
+
+    const comment = reviewComment.trim();
+    const justification = overrideJustification.trim();
+    const initialDecision = selected.initialDecision?.trim().toUpperCase();
+
+    if (
+      (decision === "REJECTED" || decision === "NEEDS_INFORMATION") &&
+      !comment
+    ) {
+      setWorkflowError("A comment is required when rejecting an application or requesting information.");
+      return;
+    }
+
+    if (initialDecision && initialDecision !== decision && !justification) {
+      setWorkflowError("Please provide an override justification because this decision differs from the initial assessment.");
+      return;
+    }
+
+    setReviewSaving(true);
+
+    try {
+      const { error: rpcError } = await supabase.rpc(
+        "review_loan_application",
+        {
+          p_application_id: selected.databaseId,
+          p_decision: decision,
+          p_comment: comment || null,
+          p_override_justification: justification || null,
+        }
+      );
+
+      if (rpcError) throw new Error(rpcError.message);
+
+      setReviewComment("");
+      setOverrideJustification("");
+      await refreshSelectedApplication();
+    } catch (err) {
+      setWorkflowError(
+        err instanceof Error ? err.message : "Unable to submit this review."
+      );
+    } finally {
+      setReviewSaving(false);
+    }
+  }
+
+  async function disburseApplication() {
+    if (!selected) return;
+
+    setWorkflowError("");
+
+    if (!loanStartDate) {
+      setWorkflowError("Please select the loan start date.");
+      return;
+    }
+
+    setReviewSaving(true);
+
+    try {
+      const { data, error: rpcError } = await supabase.rpc(
+        "disburse_approved_application",
+        {
+          p_application_id: selected.databaseId,
+          p_start_date: loanStartDate,
+        }
+      );
+
+      if (rpcError) throw new Error(rpcError.message);
+
+      await refreshSelectedApplication();
+      setWorkflowError("");
+      window.alert(`Loan authorised successfully. New loan ID: ${data}`);
+    } catch (err) {
+      setWorkflowError(
+        err instanceof Error ? err.message : "Unable to authorise this loan."
+      );
+    } finally {
+      setReviewSaving(false);
+    }
   }
 
   return (
@@ -285,14 +617,17 @@ export default function ApplicationsPage() {
           </div>
         </div>
 
-        <div className="hidden items-center gap-3 sm:flex">
+        <div className="flex items-center gap-3">
+          <div className="hidden items-center gap-3 sm:flex">
           <div className="rounded-xl border border-[#e5ece8] px-4 py-2 text-sm text-[#718379]">
-            Demo Lending Institution
+            Organisation workspace
             <ChevronDown className="ml-2 inline" size={15} />
           </div>
           <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#e2eee7] text-sm font-semibold text-[#176b4a]">
             AO
           </div>
+        </div>
+        <LogoutButton />
         </div>
       </header>
 
@@ -323,6 +658,18 @@ export default function ApplicationsPage() {
           </button>
         </div>
 
+        {loading && (
+          <p className="mb-5 rounded-xl border border-[#e4ebe7] bg-white px-4 py-3 text-sm text-[#718379]">
+            Loading organisation applications and registered farmers...
+          </p>
+        )}
+
+        {loadError && (
+          <p className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            {loadError}
+          </p>
+        )}
+
         <section className="mb-7 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Metric
             label="Total applications"
@@ -341,7 +688,7 @@ export default function ApplicationsPage() {
           <Metric
             label="Approved applications"
             value={approvedCount.toString()}
-            detail="Demo workflow status"
+            detail="Officer workflow status"
             icon={<CheckCircle2 size={20} />}
             tint="blue"
           />
@@ -388,6 +735,7 @@ export default function ApplicationsPage() {
                 <option>Needs information</option>
                 <option>Approved</option>
                 <option>Rejected</option>
+                <option>Disbursed</option>
               </select>
             </div>
           </div>
@@ -470,7 +818,11 @@ export default function ApplicationsPage() {
                         No applications found
                       </p>
                       <p className="mt-1 text-xs text-[#98a69e]">
-                        Try a different search or status filter.
+                        {loading
+                          ? "Please wait while records load."
+                          : loadError
+                            ? "Resolve the loading error and refresh this page."
+                            : "Try another search or status filter, or submit a new application."}
                       </p>
                     </td>
                   </tr>
@@ -481,18 +833,17 @@ export default function ApplicationsPage() {
 
           <div className="flex flex-col justify-between gap-2 border-t border-[#edf1ee] px-6 py-4 text-xs text-[#91a097] sm:flex-row">
             <span>Showing {filtered.length} of {applications.length} applications</span>
-            <span>Demonstration records · Not connected to the database</span>
+            <span>Live records · Supabase organisation workspace</span>
           </div>
         </section>
 
         <div className="mt-5 flex items-start gap-3 rounded-xl border border-[#e4ece6] bg-[#f0f6f2] p-4">
           <AlertTriangle className="mt-0.5 shrink-0 text-[#438361]" size={17} />
           <p className="text-xs leading-5 text-[#71877a]">
-            This screen uses demonstration records. Its affordability estimate
-            is an indicative calculation based on the figures entered; it is
-            not a credit score, loan approval, or a prediction of repayment.
-            Formal decisions must be made through a secured and auditable
-            officer workflow.
+            Applications are stored under your active organisation. The
+            affordability estimate is indicative only; it is not a credit
+            score, loan approval, or a prediction of repayment. Formal
+            decisions must be made through the officer review workflow.
           </p>
         </div>
       </div>
@@ -528,10 +879,12 @@ export default function ApplicationsPage() {
                           setForm({ ...form, farmerId: event.target.value })
                         }
                         className="field-input"
+                        disabled={loading || farmers.length === 0}
                       >
-                        {farmerOptions.map((farmer) => (
-                          <option key={farmer.id} value={farmer.id}>
-                            {farmer.name} — {farmer.id}
+                        <option value="">Select a registered farmer</option>
+                        {farmers.map((farmer) => (
+                          <option key={farmer.id} value={String(farmer.id)}>
+                            {farmer.full_name} — {farmer.farmer_code}
                           </option>
                         ))}
                       </select>
@@ -608,10 +961,10 @@ export default function ApplicationsPage() {
                         <MapPin size={14} /> {selectedFarmer.region}
                       </span>
                       <span className="flex items-center gap-2">
-                        <Sprout size={14} /> {selectedFarmer.crop}
+                        <Sprout size={14} /> {selectedFarmer.primary_crop || "Crop not recorded"}
                       </span>
                       <span className="flex items-center gap-2">
-                        <Wallet size={14} /> {selectedFarmer.size} hectares
+                        <Wallet size={14} /> {selectedFarmer.farm_size_ha ?? "Not recorded"} hectares
                       </span>
                     </div>
                   )}
@@ -678,9 +1031,10 @@ export default function ApplicationsPage() {
                   </button>
                   <button
                     type="submit"
-                    className="rounded-xl bg-[#106c4b] px-6 py-3 text-sm font-semibold text-white hover:bg-[#0b593d]"
+                    disabled={saving || loading || !selectedFarmer || !organisationId}
+                    className="rounded-xl bg-[#106c4b] px-6 py-3 text-sm font-semibold text-white hover:bg-[#0b593d] disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    Submit application
+                    {saving ? "Saving application..." : "Submit application"}
                   </button>
                 </div>
               </div>
@@ -773,9 +1127,9 @@ export default function ApplicationsPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <DetailBox label="Requested amount" value={money(selected.amount)} />
-                <DetailBox label="Repayment term" value={`${selected.term} months`} />
-                <DetailBox label="Annual interest" value={`${selected.interest}%`} />
-                <DetailBox label="Farm size" value={`${selected.farmSize} ha`} />
+                <DetailBox label="Repayment term" value={selected.term > 0 ? `${selected.term} months` : "Not recorded"} />
+                <DetailBox label="Annual interest" value={selected.interest > 0 ? `${selected.interest}%` : "Not recorded"} />
+                <DetailBox label="Farm size" value={selected.farmSize > 0 ? `${selected.farmSize} ha` : "Not recorded"} />
                 <DetailBox label="Region" value={selected.region} />
                 <DetailBox label="Main crop" value={selected.crop} />
               </div>
@@ -804,17 +1158,140 @@ export default function ApplicationsPage() {
                 </div>
               </section>
 
-              <div className="rounded-xl bg-[#f0f6f2] p-4">
-                <p className="text-xs font-semibold text-[#426653]">
-                  Review workflow
+              <section className="rounded-xl border border-[#e7ede9] p-4">
+                <h5 className="text-sm font-semibold">Formal review workflow</h5>
+                <p className="mt-2 text-xs text-[#7d9184]">
+                  Current status: <strong>{selected.status}</strong>
                 </p>
-                <p className="mt-2 text-xs leading-5 text-[#7d9184]">
-                  This demonstration page does not make formal credit
-                  decisions. Officer assignment, verification evidence,
-                  decision reasons and immutable audit history will be
-                  implemented through the secured backend workflow.
-                </p>
-              </div>
+
+                {(organisationRole === "ORG_ADMIN" ||
+                  organisationRole === "CREDIT_OFFICER") &&
+                  ["Submitted", "Under review", "Needs information"].includes(
+                    selected.status
+                  ) && (
+                    <div className="mt-4 space-y-3">
+                      <label className="block text-xs font-medium text-[#526b5d]">
+                        Review comment
+                        <textarea
+                          rows={3}
+                          value={reviewComment}
+                          onChange={(event) => setReviewComment(event.target.value)}
+                          placeholder="Explain the review decision or information required..."
+                          className="mt-2 w-full rounded-lg border border-[#dfe8e2] p-3 text-sm outline-none focus:border-[#21815d]"
+                        />
+                      </label>
+
+                      {selected.initialDecision && (
+                        <label className="block text-xs font-medium text-[#526b5d]">
+                          Override justification (required only if your decision differs from the initial assessment)
+                          <textarea
+                            rows={2}
+                            value={overrideJustification}
+                            onChange={(event) =>
+                              setOverrideJustification(event.target.value)
+                            }
+                            placeholder="Explain why the initial assessment is being overridden, if applicable..."
+                            className="mt-2 w-full rounded-lg border border-[#dfe8e2] p-3 text-sm outline-none focus:border-[#21815d]"
+                          />
+                        </label>
+                      )}
+
+                      <div className="grid grid-cols-1 gap-2">
+                        <button
+                          type="button"
+                          disabled={reviewSaving}
+                          onClick={() => reviewApplication("APPROVED")}
+                          className="rounded-lg bg-[#106c4b] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+                        >
+                          {reviewSaving ? "Processing..." : "Approve application"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={reviewSaving}
+                          onClick={() => reviewApplication("NEEDS_INFORMATION")}
+                          className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm font-semibold text-amber-800 disabled:opacity-50"
+                        >
+                          Request more information
+                        </button>
+                        <button
+                          type="button"
+                          disabled={reviewSaving}
+                          onClick={() => reviewApplication("REJECTED")}
+                          className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-700 disabled:opacity-50"
+                        >
+                          Reject application
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                {(organisationRole === "ORG_ADMIN" ||
+                  organisationRole === "LOAN_MANAGER") &&
+                  selected.status === "Approved" && (
+                    <div className="mt-4 space-y-3 border-t border-[#edf1ee] pt-4">
+                      <p className="text-xs leading-5 text-[#718379]">
+                        Authorisation creates the loan and its monthly repayment schedule.
+                      </p>
+                      <label className="block text-xs font-medium text-[#526b5d]">
+                        Loan start date
+                        <input
+                          type="date"
+                          value={loanStartDate}
+                          onChange={(event) => setLoanStartDate(event.target.value)}
+                          className="mt-2 w-full rounded-lg border border-[#dfe8e2] p-3 text-sm"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={reviewSaving}
+                        onClick={disburseApplication}
+                        className="w-full rounded-lg bg-[#106c4b] px-4 py-3 text-sm font-semibold text-white disabled:opacity-50"
+                      >
+                        {reviewSaving ? "Authorising..." : "Authorise & create loan"}
+                      </button>
+                    </div>
+                  )}
+
+                {workflowError && (
+                  <p className="mt-3 rounded-lg bg-red-50 p-3 text-xs leading-5 text-red-700">
+                    {workflowError}
+                  </p>
+                )}
+              </section>
+
+              <section className="rounded-xl border border-[#e7ede9] p-4">
+                <h5 className="text-sm font-semibold">Decision history</h5>
+                {historyLoading ? (
+                  <p className="mt-3 text-xs text-[#84958b]">Loading audit history...</p>
+                ) : history.length === 0 ? (
+                  <p className="mt-3 text-xs text-[#84958b]">
+                    No formal review actions have been recorded for this application.
+                  </p>
+                ) : (
+                  <ol className="mt-4 space-y-4">
+                    {history.map((item) => (
+                      <li key={item.id} className="border-l-2 border-[#dce9e1] pl-3">
+                        <p className="text-sm font-semibold text-[#315542]">
+                          {item.previous_status ?? "Created"} → {item.new_status}
+                        </p>
+                        <p className="mt-1 text-[11px] text-[#8a9b91]">
+                          {new Date(item.created_at).toLocaleString()} · {item.officer}
+                        </p>
+                        {item.comment && (
+                          <p className="mt-2 text-xs leading-5 text-[#63776b]">
+                            Comment: {item.comment}
+                          </p>
+                        )}
+                        {item.override_justification && (
+                          <p className="mt-2 text-xs leading-5 text-[#63776b]">
+                            Override: {item.override_justification}
+                          </p>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </section>
             </div>
           </div>
         </div>

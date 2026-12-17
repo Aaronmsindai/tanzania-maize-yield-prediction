@@ -7,7 +7,6 @@ import { createClient } from "@/lib/supabase/server";
 export const verifySession = cache(async () => {
   const supabase = await createClient();
 
-  // Verify the authenticated Supabase user.
   const { data: claimsData, error: claimsError } =
     await supabase.auth.getClaims();
 
@@ -17,11 +16,10 @@ export const verifySession = cache(async () => {
     redirect("/login");
   }
 
-  // Retrieve the user's active organisation membership.
   const { data: membership, error: membershipError } =
     await supabase
       .from("organisation_members")
-      .select("organisation_id, role")
+      .select("organisation_id, role, status")
       .eq("user_id", userId)
       .eq("status", "ACTIVE")
       .maybeSingle();
@@ -34,11 +32,10 @@ export const verifySession = cache(async () => {
     redirect("/access-denied");
   }
 
-  // Confirm that the organisation itself is active.
   const { data: organisation, error: organisationError } =
     await supabase
       .from("organisations")
-      .select("id, name")
+      .select("id, name, status")
       .eq("id", membership.organisation_id)
       .eq("status", "ACTIVE")
       .maybeSingle();
@@ -51,7 +48,6 @@ export const verifySession = cache(async () => {
     redirect("/access-denied");
   }
 
-  // Return only the information required by the application.
   return {
     userId,
     organisationId: organisation.id,

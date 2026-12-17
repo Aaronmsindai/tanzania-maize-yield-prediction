@@ -1,13 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft, Search, AlertTriangle, ShieldAlert, Activity,
-  Clock3, CheckCircle2, Eye, X, Download, MapPin,
-  Sprout, CalendarDays, UserRound, ClipboardCheck,
-  BellRing, Filter
+  Clock3, Download, MapPin, Sprout, CalendarDays,
+  ClipboardCheck, BellRing, Filter, RefreshCw, X, Eye
 } from "lucide-react";
+import LogoutButton from "@/components/auth/logout-button";
+import { createClient } from "@/lib/supabase/client";
 
 type RiskLevel = "Critical" | "High" | "Medium" | "Low";
 
@@ -18,77 +19,58 @@ type RiskCase = {
   loanId: string;
   region: string;
   crop: string;
+  principal: number;
   outstanding: number;
+  overdueAmount: number;
+  partialInstalments: number;
+  upcoming7Amount: number;
+  upcoming30Amount: number;
+  upcoming60Amount: number;
   daysOverdue: number;
+  daysToNextDue: number | null;
   missedPayments: number;
   risk: RiskLevel;
   alert: string;
   recommendation: string;
   lastPayment: string;
+  nextDue: string;
+  status: string;
 };
 
-const initialCases: RiskCase[] = [
-  {
-    id: "RISK-001",
-    farmer: "Grace Joseph",
-    farmerId: "FMR-0002",
-    loanId: "LN-2026-002",
-    region: "Arusha",
-    crop: "Beans",
-    outstanding: 600000,
-    daysOverdue: 14,
-    missedPayments: 2,
-    risk: "Critical",
-    alert: "Repayment overdue",
-    recommendation: "Contact farmer and arrange an immediate repayment review.",
-    lastPayment: "03 Dec 2026",
-  },
-  {
-    id: "RISK-002",
-    farmer: "Sarah Daniel",
-    farmerId: "FMR-0006",
-    loanId: "LN-2026-006",
-    region: "Geita",
-    crop: "Maize",
-    outstanding: 850000,
-    daysOverdue: 5,
-    missedPayments: 1,
-    risk: "High",
-    alert: "Missed scheduled instalment",
-    recommendation: "Contact the farmer and verify the expected harvest proceeds.",
-    lastPayment: "20 Nov 2026",
-  },
-  {
-    id: "RISK-003",
-    farmer: "Peter Emmanuel",
-    farmerId: "FMR-0007",
-    loanId: "LN-2026-007",
-    region: "Mbeya",
-    crop: "Maize",
-    outstanding: 1200000,
-    daysOverdue: 0,
-    missedPayments: 0,
-    risk: "Medium",
-    alert: "Repayment approaching",
-    recommendation: "Send a repayment reminder before the due date.",
-    lastPayment: "28 Nov 2026",
-  },
-  {
-    id: "RISK-004",
-    farmer: "John Michael",
-    farmerId: "FMR-0001",
-    loanId: "LN-2026-001",
-    region: "Mbeya",
-    crop: "Maize",
-    outstanding: 1450000,
-    daysOverdue: 0,
-    missedPayments: 0,
-    risk: "Low",
-    alert: "Routine monitoring",
-    recommendation: "Continue normal repayment monitoring.",
-    lastPayment: "04 Dec 2026",
-  },
-];
+type LoanRow = {
+  id: number;
+  farmer_id: number;
+  principal: number;
+  total_repayment: number;
+  status: string;
+  organisation_id: string;
+};
+
+type FarmerRow = {
+  id: number;
+  farmer_code: string | null;
+  full_name: string | null;
+  region: string | null;
+  primary_crop: string | null;
+};
+
+type ScheduleRow = {
+  id: number;
+  loan_id: number;
+  installment_no: number;
+  due_date: string;
+  amount_due: number;
+  amount_paid: number;
+  status: string;
+};
+
+type PaymentRow = {
+  id: number;
+  loan_id: number;
+  schedule_id: number | null;
+  amount: number;
+  payment_date: string;
+};
 
 const money = (amount: number) =>
   new Intl.NumberFormat("en-TZ", {
@@ -96,6 +78,32 @@ const money = (amount: number) =>
     currency: "TZS",
     maximumFractionDigits: 0,
   }).format(amount);
+
+function localDateString(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function dateDifference(from: string, to: string) {
+  const [fy, fm, fd] = from.split("-").map(Number);
+  const [ty, tm, td] = to.split("-").map(Number);
+  const first = Date.UTC(fy, fm - 1, fd);
+  const second = Date.UTC(ty, tm - 1, td);
+  return Math.round((second - first) / 86400000);
+}
+
+function formatDate(value: string) {
+  if (!value) return "—";
+  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+  if (!year || !month || !day) return "—";
+  return new Date(year, month - 1, day).toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
 
 function riskStyle(risk: RiskLevel) {
   const styles: Record<RiskLevel, string> = {
@@ -107,24 +115,267 @@ function riskStyle(risk: RiskLevel) {
   return styles[risk];
 }
 
+function classifyRisk(daysOverdue: number, missedPayments: number, daysToNextDue: number | null): RiskLevel {
+  if (daysOverdue >= 30 || missedPayments >= 3) return "Critical";
+  if (daysOverdue > 0 || missedPayments >= 2) return "High";
+  if (daysToNextDue !== null && daysToNextDue <= 30) return "Medium";
+  return "Low";
+}
+
+function riskMessage(risk: RiskLevel, daysOverdue: number, daysToNextDue: number | null) {
+  if (risk === "Critical") {
+    return {
+      alert: "Significant repayment arrears",
+      recommendation: "Prioritise officer contact, confirm the farmer's circumstances and document a repayment recovery plan.",
+    };
+  }
+  if (risk === "High") {
+    return {
+      alert: "Overdue repayment detected",
+      recommendation: "Contact the farmer promptly, establish the reason for the missed instalment and agree on a follow-up.",
+    };
+  }
+  if (risk === "Medium") {
+    return {
+      alert: daysToNextDue !== null && daysToNextDue <= 30
+        ? "Repayment due within 30 days"
+        : "Monitor repayment activity",
+      recommendation: "Send a timely repayment reminder and monitor the account before the next due date.",
+    };
+  }
+  return {
+    alert: "Routine monitoring",
+    recommendation: "Continue normal repayment monitoring and review the account at its next scheduled instalment.",
+  };
+}
+
 export default function RiskPage() {
-  const [cases, setCases] = useState(initialCases);
+  const [cases, setCases] = useState<RiskCase[]>([]);
+  const [organisationName, setOrganisationName] = useState("Your organisation");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All risks");
   const [selected, setSelected] = useState<RiskCase | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  const loadRiskData = useCallback(async (isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
+
+    setError("");
+    const supabase = createClient();
+
+    try {
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!authData.user) throw new Error("Your session has expired. Please sign in again.");
+
+      const { data: membership, error: membershipError } = await supabase
+        .from("organisation_members")
+        .select("organisation_id, role, status")
+        .eq("user_id", authData.user.id)
+        .eq("status", "ACTIVE")
+        .maybeSingle();
+
+      if (membershipError) throw membershipError;
+      if (!membership?.organisation_id) {
+        throw new Error("No active organisation membership was found for your account.");
+      }
+
+      const organisationId = membership.organisation_id;
+
+      const [
+        organisationResult,
+        loansResult,
+        farmersResult,
+        schedulesResult,
+        paymentsResult,
+      ] = await Promise.all([
+        supabase
+          .from("organisations")
+          .select("name")
+          .eq("id", organisationId)
+          .maybeSingle(),
+        supabase
+          .from("loans")
+          .select("id, farmer_id, principal, total_repayment, status, organisation_id")
+          .eq("organisation_id", organisationId)
+          .order("id", { ascending: false }),
+        supabase
+          .from("farmers")
+          .select("id, farmer_code, full_name, region, primary_crop")
+          .eq("organisation_id", organisationId),
+        supabase
+          .from("repayment_schedule")
+          .select("id, loan_id, installment_no, due_date, amount_due, amount_paid, status")
+          .eq("organisation_id", organisationId),
+        supabase
+          .from("loan_payments")
+          .select("id, loan_id, schedule_id, amount, payment_date")
+          .eq("organisation_id", organisationId),
+      ]);
+
+      if (organisationResult.error) throw organisationResult.error;
+      if (loansResult.error) throw loansResult.error;
+      if (farmersResult.error) throw farmersResult.error;
+      if (schedulesResult.error) throw schedulesResult.error;
+      if (paymentsResult.error) throw paymentsResult.error;
+
+      setOrganisationName(organisationResult.data?.name || "Your organisation");
+
+      const loans = (loansResult.data || []) as LoanRow[];
+      const farmers = (farmersResult.data || []) as FarmerRow[];
+      const schedules = (schedulesResult.data || []) as ScheduleRow[];
+      const payments = (paymentsResult.data || []) as PaymentRow[];
+
+      const farmerMap = new Map(farmers.map(farmer => [String(farmer.id), farmer]));
+      const today = localDateString();
+
+      const activeLoans = loans.filter(
+        loan => String(loan.status).toUpperCase() === "ACTIVE"
+      );
+
+      const mappedCases: RiskCase[] = activeLoans.map(loan => {
+        const farmer = farmerMap.get(String(loan.farmer_id));
+        const loanSchedules = schedules.filter(
+          schedule => schedule.loan_id === loan.id
+        );
+        const loanPayments = payments.filter(
+          payment => payment.loan_id === loan.id
+        );
+
+        const totalPaid = loanPayments.reduce(
+          (sum, payment) => sum + Number(payment.amount || 0),
+          0
+        );
+
+        const outstanding = Math.max(
+          Number(loan.total_repayment || 0) - totalPaid,
+          0
+        );
+
+        const overdueSchedules = loanSchedules.filter(schedule => {
+          const remaining = Math.max(
+            Number(schedule.amount_due || 0) - Number(schedule.amount_paid || 0),
+            0
+          );
+          return remaining > 0 && schedule.due_date < today;
+        });
+
+        const daysOverdue = overdueSchedules.reduce((maximum, schedule) => {
+          return Math.max(maximum, dateDifference(schedule.due_date, today));
+        }, 0);
+
+        const missedPayments = overdueSchedules.length;
+
+        const overdueAmount = overdueSchedules.reduce((sum, schedule) => {
+          return sum + Math.max(
+            Number(schedule.amount_due || 0) - Number(schedule.amount_paid || 0),
+            0
+          );
+        }, 0);
+
+        const partialInstalments = loanSchedules.filter(schedule => {
+          const paid = Number(schedule.amount_paid || 0);
+          const remaining = Number(schedule.amount_due || 0) - paid;
+          return paid > 0 && remaining > 0;
+        }).length;
+
+        const upcomingSchedules = loanSchedules
+          .filter(schedule => {
+            const remaining = Number(schedule.amount_due || 0) - Number(schedule.amount_paid || 0);
+            return remaining > 0 && schedule.due_date >= today;
+          })
+          .sort((a, b) => a.due_date.localeCompare(b.due_date));
+
+        const upcomingAmountWithin = (days: number) =>
+          upcomingSchedules.reduce((sum, schedule) => {
+            const daysUntilDue = dateDifference(today, schedule.due_date);
+            if (daysUntilDue < 0 || daysUntilDue > days) return sum;
+
+            return sum + Math.max(
+              Number(schedule.amount_due || 0) - Number(schedule.amount_paid || 0),
+              0
+            );
+          }, 0);
+
+        const upcoming7Amount = upcomingAmountWithin(7);
+        const upcoming30Amount = upcomingAmountWithin(30);
+        const upcoming60Amount = upcomingAmountWithin(60);
+
+        const nextSchedule = upcomingSchedules[0];
+        const daysToNextDue = nextSchedule
+          ? dateDifference(today, nextSchedule.due_date)
+          : null;
+
+        const risk = classifyRisk(daysOverdue, missedPayments, daysToNextDue);
+        const message = riskMessage(risk, daysOverdue, daysToNextDue);
+
+        const lastPayment = [...loanPayments]
+          .sort((a, b) => b.payment_date.localeCompare(a.payment_date))[0];
+
+        return {
+          id: `RISK-${loan.id}`,
+          farmer: farmer?.full_name || `Farmer #${loan.farmer_id}`,
+          farmerId: farmer?.farmer_code || String(loan.farmer_id),
+          loanId: `LN-${loan.id}`,
+          region: farmer?.region || "Not recorded",
+          crop: farmer?.primary_crop || "Not recorded",
+          principal: Number(loan.principal || 0),
+          outstanding,
+          overdueAmount,
+          partialInstalments,
+          upcoming7Amount,
+          upcoming30Amount,
+          upcoming60Amount,
+          daysOverdue,
+          daysToNextDue,
+          missedPayments,
+          risk,
+          alert: message.alert,
+          recommendation: message.recommendation,
+          lastPayment: lastPayment?.payment_date || "",
+          nextDue: nextSchedule?.due_date || "",
+          status: loan.status,
+        };
+      });
+
+      setCases(mappedCases);
+    } catch (err) {
+      console.error("Risk monitoring load error:", err);
+      setError(err instanceof Error ? err.message : "Unable to load risk monitoring data.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadRiskData();
+  }, [loadRiskData]);
 
   const criticalCount = cases.filter(c => c.risk === "Critical").length;
   const highCount = cases.filter(c => c.risk === "High").length;
   const mediumCount = cases.filter(c => c.risk === "Medium").length;
+  const lowCount = cases.filter(c => c.risk === "Low").length;
   const overdueCount = cases.filter(c => c.daysOverdue > 0).length;
+  const totalOutstanding = cases.reduce((sum, c) => sum + c.outstanding, 0);
+  const totalOverdueBalance = cases.reduce((sum, c) => sum + c.overdueAmount, 0);
+  const upcoming7Total = cases.reduce((sum, c) => sum + c.upcoming7Amount, 0);
+  const upcoming30Total = cases.reduce((sum, c) => sum + c.upcoming30Amount, 0);
+  const upcoming60Total = cases.reduce((sum, c) => sum + c.upcoming60Amount, 0);
+  const overdueExposureRatio = totalOutstanding > 0
+    ? (totalOverdueBalance / totalOutstanding) * 100
+    : 0;
 
   const totalAtRisk = cases
     .filter(c => c.risk === "Critical" || c.risk === "High")
     .reduce((sum, c) => sum + c.outstanding, 0);
 
   const filtered = useMemo(() => {
-    const query = search.toLowerCase();
+    const query = search.toLowerCase().trim();
 
     return cases.filter(c => {
       const matchesSearch =
@@ -133,41 +384,30 @@ export default function RiskPage() {
         c.farmerId.toLowerCase().includes(query) ||
         c.region.toLowerCase().includes(query);
 
-      const matchesRisk = filter === "All risks" || c.risk === filter;
-
-      return matchesSearch && matchesRisk;
+      return matchesSearch && (filter === "All risks" || c.risk === filter);
     });
   }, [cases, search, filter]);
 
-  function markReviewed(id: string) {
-    setCases(current =>
-      current.map(c =>
-        c.id === id
-          ? { ...c, alert: "Reviewed by credit officer" }
-          : c
-      )
-    );
-    setNotice("Case marked as reviewed in this demonstration.");
-    setSelected(null);
-  }
-
   function exportCsv() {
     const headings = [
-      "Case ID", "Farmer", "Farmer ID", "Loan ID", "Region",
-      "Crop", "Outstanding TZS", "Days Overdue", "Missed Payments",
-      "Risk Level", "Alert", "Recommendation"
+      "Loan ID", "Farmer", "Farmer ID", "Region", "Crop",
+      "Principal TZS", "Outstanding TZS", "Overdue Balance TZS",
+      "Days Overdue", "Overdue Instalments", "Partial Instalments",
+      "Risk Level", "Alert",
+      "Last Payment", "Next Due Date", "Recommendation",
     ];
 
-    const rows = cases.map(c => [
-      c.id, c.farmer, c.farmerId, c.loanId, c.region, c.crop,
-      c.outstanding, c.daysOverdue, c.missedPayments, c.risk,
-      c.alert, c.recommendation
+    const rows = filtered.map(c => [
+      c.loanId, c.farmer, c.farmerId, c.region, c.crop,
+      c.principal, c.outstanding, c.overdueAmount, c.daysOverdue,
+      c.missedPayments, c.partialInstalments, c.risk, c.alert,
+      c.lastPayment, c.nextDue, c.recommendation,
     ]);
 
     const csv = [headings, ...rows]
-      .map(row =>
-        row.map(value => `"${String(value).replace(/"/g, '""')}"`).join(",")
-      )
+      .map(row => row.map(value =>
+        `"${String(value ?? "").replace(/"/g, '""')}"`
+      ).join(","))
       .join("\n");
 
     const url = URL.createObjectURL(
@@ -175,7 +415,7 @@ export default function RiskPage() {
     );
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "agricredit-risk-monitoring.csv";
+    anchor.download = "agricredit-live-risk-register.csv";
     anchor.click();
     URL.revokeObjectURL(url);
   }
@@ -196,13 +436,11 @@ export default function RiskPage() {
             <h1 className="mt-1 text-lg font-semibold">Risk monitoring</h1>
           </div>
         </div>
-        <div className="hidden items-center gap-3 sm:flex">
-          <div className="rounded-xl border border-[#e5ece8] px-4 py-2 text-sm text-[#718379]">
-            Demo Lending Institution
+        <div className="flex items-center gap-3">
+          <div className="hidden rounded-xl border border-[#e5ece8] px-4 py-2 text-sm text-[#718379] sm:block">
+            {organisationName}
           </div>
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#e2eee7] text-sm font-semibold text-[#176b4a]">
-            AO
-          </div>
+          <LogoutButton />
         </div>
       </header>
 
@@ -217,16 +455,27 @@ export default function RiskPage() {
               Risk monitoring
             </h2>
             <p className="mt-2 text-sm text-[#87978e]">
-              Identify repayment problems early and coordinate officer follow-up.
+              Live repayment monitoring and early-warning indicators for active loans.
             </p>
           </div>
-          <button
-            onClick={exportCsv}
-            className="flex items-center justify-center gap-2 rounded-xl border border-[#dfe9e3] bg-white px-4 py-3 text-sm font-semibold text-[#426653] hover:bg-[#f3f8f4]"
-          >
-            <Download size={17} />
-            Export risk register
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => void loadRiskData(true)}
+              disabled={loading || refreshing}
+              className="flex items-center justify-center gap-2 rounded-xl border border-[#dfe9e3] bg-white px-4 py-3 text-sm font-semibold text-[#426653] hover:bg-[#f3f8f4] disabled:opacity-50"
+            >
+              <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} />
+              Refresh
+            </button>
+            <button
+              onClick={exportCsv}
+              disabled={loading || filtered.length === 0}
+              className="flex items-center justify-center gap-2 rounded-xl border border-[#dfe9e3] bg-white px-4 py-3 text-sm font-semibold text-[#426653] hover:bg-[#f3f8f4] disabled:opacity-50"
+            >
+              <Download size={17} />
+              Export risk register
+            </button>
+          </div>
         </div>
 
         {notice && (
@@ -238,35 +487,108 @@ export default function RiskPage() {
           </div>
         )}
 
+        {error && (
+          <div className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            <p className="font-semibold">Unable to load risk data</p>
+            <p className="mt-1">{error}</p>
+            <button
+              onClick={() => void loadRiskData(true)}
+              className="mt-3 font-semibold underline"
+            >
+              Try again
+            </button>
+          </div>
+        )}
+
         <section className="mb-7 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Metric
             label="Critical risk cases"
-            value={String(criticalCount)}
+            value={loading ? "—" : String(criticalCount)}
             detail="Immediate officer attention"
             icon={<ShieldAlert size={20} />}
             tint="red"
           />
           <Metric
             label="High risk cases"
-            value={String(highCount)}
+            value={loading ? "—" : String(highCount)}
             detail="Priority follow-up required"
             icon={<AlertTriangle size={20} />}
             tint="orange"
           />
           <Metric
             label="Overdue accounts"
-            value={String(overdueCount)}
-            detail="Cases with recorded overdue days"
+            value={loading ? "—" : String(overdueCount)}
+            detail="Active loans with unpaid overdue instalments"
             icon={<Clock3 size={20} />}
             tint="blue"
           />
           <Metric
             label="High and critical exposure"
-            value={money(totalAtRisk)}
-            detail="Outstanding balance in these cases"
+            value={loading ? "—" : money(totalAtRisk)}
+            detail="Outstanding balance in high-risk loans"
             icon={<Activity size={20} />}
             tint="purple"
           />
+        </section>
+
+        <section className="mb-7 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="rounded-2xl border border-[#e4ebe7] bg-white p-5">
+            <p className="text-sm text-[#899b90]">Overdue contractual balance</p>
+            <p className="mt-4 text-xl font-bold text-[#a33d36]">
+              {loading ? "—" : money(totalOverdueBalance)}
+            </p>
+            <p className="mt-2 text-xs text-[#9aa79f]">
+              Unpaid amounts on instalments past their due dates
+            </p>
+          </div>
+          <div className="rounded-2xl border border-[#e4ebe7] bg-white p-5">
+            <p className="text-sm text-[#899b90]">Outstanding portfolio</p>
+            <p className="mt-4 text-xl font-bold text-[#204333]">
+              {loading ? "—" : money(totalOutstanding)}
+            </p>
+            <p className="mt-2 text-xs text-[#9aa79f]">
+              Remaining scheduled loan repayments
+            </p>
+          </div>
+          <div className="rounded-2xl border border-[#e4ebe7] bg-white p-5">
+            <p className="text-sm text-[#899b90]">Overdue exposure ratio</p>
+            <p className="mt-4 text-xl font-bold text-[#a36a25]">
+              {loading ? "—" : `${overdueExposureRatio.toFixed(1)}%`}
+            </p>
+            <p className="mt-2 text-xs text-[#9aa79f]">
+              Overdue contractual balance ÷ outstanding portfolio
+            </p>
+          </div>
+          <div className="rounded-2xl border border-[#e4ebe7] bg-white p-5">
+            <p className="text-sm text-[#899b90]">Due in the next 7 days</p>
+            <p className="mt-4 text-xl font-bold text-[#204333]">
+              {loading ? "—" : money(upcoming7Total)}
+            </p>
+            <p className="mt-2 text-xs text-[#9aa79f]">
+              Unpaid scheduled amounts due within 7 days
+            </p>
+          </div>
+        </section>
+
+        <section className="mb-7 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="rounded-2xl border border-[#e4ebe7] bg-white p-5">
+            <p className="text-sm text-[#899b90]">Due in the next 30 days</p>
+            <p className="mt-3 text-xl font-bold text-[#204333]">
+              {loading ? "—" : money(upcoming30Total)}
+            </p>
+            <p className="mt-2 text-xs text-[#9aa79f]">
+              Includes amounts due within the next 7 days
+            </p>
+          </div>
+          <div className="rounded-2xl border border-[#e4ebe7] bg-white p-5">
+            <p className="text-sm text-[#899b90]">Due in the next 60 days</p>
+            <p className="mt-3 text-xl font-bold text-[#204333]">
+              {loading ? "—" : money(upcoming60Total)}
+            </p>
+            <p className="mt-2 text-xs text-[#9aa79f]">
+              Includes amounts due within the next 30 days
+            </p>
+          </div>
         </section>
 
         <section className="mb-7 grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -275,18 +597,20 @@ export default function RiskPage() {
               <div>
                 <h3 className="font-semibold">Risk distribution</h3>
                 <p className="mt-1 text-xs text-[#95a39b]">
-                  Current demonstration cases by assigned risk category.
+                  Active loans grouped by current repayment indicators.
                 </p>
               </div>
               <Activity className="text-[#16845b]" size={21} />
             </div>
-
             <div className="mt-7 space-y-5">
               <RiskBar label="Critical" count={criticalCount} total={cases.length} color="bg-red-500" />
               <RiskBar label="High" count={highCount} total={cases.length} color="bg-orange-400" />
               <RiskBar label="Medium" count={mediumCount} total={cases.length} color="bg-amber-400" />
-              <RiskBar label="Low" count={cases.filter(c => c.risk === "Low").length} total={cases.length} color="bg-emerald-500" />
+              <RiskBar label="Low" count={lowCount} total={cases.length} color="bg-emerald-500" />
             </div>
+            <p className="mt-5 text-xs text-[#95a39b]">
+              {loading ? "Loading portfolio..." : `${cases.length} active loan accounts assessed.`}
+            </p>
           </div>
 
           <div className="rounded-2xl border border-[#e4ebe7] bg-white p-5">
@@ -295,29 +619,35 @@ export default function RiskPage() {
               <h3 className="font-semibold">Priority alerts</h3>
             </div>
             <p className="mt-1 text-xs text-[#95a39b]">
-              Cases that should receive attention first.
+              Accounts with the highest repayment concerns.
             </p>
             <div className="mt-5 space-y-4">
-              {cases.filter(c => c.risk === "Critical" || c.risk === "High").map(c => (
-                <button
-                  key={c.id}
-                  onClick={() => setSelected(c)}
-                  className="w-full rounded-xl border border-[#edf1ee] p-3 text-left hover:bg-[#fbfcfb]"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold">{c.farmer}</span>
-                    <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${riskStyle(c.risk)}`}>
-                      {c.risk}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs text-[#87998e]">{c.alert}</p>
-                  <p className="mt-2 text-xs font-medium text-[#52715f]">
-                    {c.daysOverdue > 0 ? `${c.daysOverdue} days overdue` : "No overdue days recorded"}
-                  </p>
-                </button>
-              ))}
-              {cases.filter(c => c.risk === "Critical" || c.risk === "High").length === 0 && (
-                <p className="text-sm text-[#87998e]">No high-priority cases.</p>
+              {loading ? (
+                <p className="text-sm text-[#87998e]">Loading alerts...</p>
+              ) : cases
+                .filter(c => c.risk === "Critical" || c.risk === "High")
+                .sort((a, b) => b.daysOverdue - a.daysOverdue)
+                .slice(0, 5)
+                .map(c => (
+                  <button
+                    key={c.id}
+                    onClick={() => setSelected(c)}
+                    className="w-full rounded-xl border border-[#edf1ee] p-3 text-left hover:bg-[#fbfcfb]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold">{c.farmer}</span>
+                      <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${riskStyle(c.risk)}`}>
+                        {c.risk}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-[#87998e]">{c.alert}</p>
+                    <p className="mt-2 text-xs font-medium text-[#52715f]">
+                      {c.daysOverdue > 0 ? `${c.daysOverdue} days overdue` : money(c.outstanding)}
+                    </p>
+                  </button>
+                ))}
+              {!loading && cases.filter(c => c.risk === "Critical" || c.risk === "High").length === 0 && (
+                <p className="text-sm text-[#87998e]">No high-priority accounts currently identified.</p>
               )}
             </div>
           </div>
@@ -328,7 +658,7 @@ export default function RiskPage() {
             <div>
               <h3 className="font-semibold">Risk case register</h3>
               <p className="mt-1 text-xs text-[#95a39b]">
-                Review accounts, investigate alerts and track officer follow-up.
+                Live active loans assessed using their repayment schedules and recorded payments.
               </p>
             </div>
             <div className="flex flex-col gap-3 sm:flex-row">
@@ -362,24 +692,32 @@ export default function RiskPage() {
             <table className="w-full min-w-[1100px] text-left">
               <thead className="bg-[#fafcfb]">
                 <tr className="text-[11px] font-semibold uppercase tracking-wider text-[#93a198]">
-                  <th className="px-6 py-4">Farmer / case</th>
-                  <th className="px-5 py-4">Loan account</th>
+                  <th className="px-6 py-4">Farmer / account</th>
+                  <th className="px-5 py-4">Loan</th>
                   <th className="px-5 py-4">Outstanding</th>
+                  <th className="px-5 py-4">Overdue balance</th>
                   <th className="px-5 py-4">Overdue days</th>
-                  <th className="px-5 py-4">Missed payments</th>
+                  <th className="px-5 py-4">Missed instalments</th>
                   <th className="px-5 py-4">Risk level</th>
                   <th className="px-5 py-4 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#edf1ee]">
-                {filtered.map(c => (
+                {loading ? (
+                  <tr>
+                    <td colSpan={8} className="px-6 py-16 text-center text-sm text-[#87998e]">
+                      Loading organisation risk records...
+                    </td>
+                  </tr>
+                ) : filtered.map(c => (
                   <tr key={c.id} className="hover:bg-[#fbfdfb]">
                     <td className="px-6 py-4">
                       <p className="text-sm font-semibold text-[#274438]">{c.farmer}</p>
-                      <p className="mt-1 text-xs text-[#87998e]">{c.id} · {c.region}</p>
+                      <p className="mt-1 text-xs text-[#87998e]">{c.farmerId} · {c.region}</p>
                     </td>
                     <td className="px-5 py-4 text-sm text-[#53695d]">{c.loanId}</td>
                     <td className="px-5 py-4 text-sm font-semibold text-[#355342]">{money(c.outstanding)}</td>
+                    <td className="px-5 py-4 text-sm font-semibold text-[#a34b40]">{money(c.overdueAmount)}</td>
                     <td className="px-5 py-4 text-sm text-[#53695d]">{c.daysOverdue}</td>
                     <td className="px-5 py-4 text-sm text-[#53695d]">{c.missedPayments}</td>
                     <td className="px-5 py-4">
@@ -398,10 +736,12 @@ export default function RiskPage() {
                     </td>
                   </tr>
                 ))}
-                {filtered.length === 0 && (
+                {!loading && filtered.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="px-6 py-16 text-center text-sm text-[#87998e]">
-                      No risk cases match your search.
+                    <td colSpan={8} className="px-6 py-16 text-center text-sm text-[#87998e]">
+                      {cases.length === 0
+                        ? "No active loans were found for this organisation."
+                        : "No risk cases match your search."}
                     </td>
                   </tr>
                 )}
@@ -410,30 +750,36 @@ export default function RiskPage() {
           </div>
 
           <div className="flex flex-col justify-between gap-2 border-t border-[#edf1ee] px-6 py-4 text-xs text-[#91a097] sm:flex-row">
-            <span>Showing {filtered.length} of {cases.length} risk cases</span>
-            <span>Demonstration data · Not connected to live loan records</span>
+            <span>Showing {filtered.length} of {cases.length} active loan accounts</span>
+            <span>Organisation-scoped live records</span>
           </div>
         </section>
 
         <div className="mt-5 flex items-start gap-3 rounded-xl border border-[#e4ece6] bg-[#f0f6f2] p-4">
           <AlertTriangle className="mt-0.5 shrink-0 text-[#438361]" size={17} />
           <p className="text-xs leading-5 text-[#71877a]">
-            Demonstration only. Risk categories and alerts are sample records,
-            not validated predictions. In production, alerts must be calculated
-            from verified repayment schedules, actual payment transactions and
-            documented risk rules. Officers must be able to review and challenge
-            automated indicators.
+            Risk categories are rule-based early-warning indicators derived from unpaid
+            instalments and due dates. Overdue exposure represents unpaid contractual
+            instalment balances; it is not a principal-based regulatory PAR measure.
+            These indicators are not machine-learning predictions or guarantees of
+            default. Officers should investigate the underlying records before making
+            lending or recovery decisions.
           </p>
         </div>
       </div>
 
       {selected && (
         <div className="fixed inset-0 z-40 flex justify-end bg-[#10291f]/40 backdrop-blur-[2px]">
-          <div className="h-full w-full max-w-md overflow-y-auto bg-white shadow-2xl">
+          <button
+            aria-label="Close risk details"
+            className="absolute inset-0 cursor-default"
+            onClick={() => setSelected(null)}
+          />
+          <div className="relative z-10 h-full w-full max-w-md overflow-y-auto bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#edf1ee] p-6">
               <div>
                 <p className="text-xs text-[#94a49b]">Risk case review</p>
-                <h3 className="mt-1 font-semibold">{selected.id}</h3>
+                <h3 className="mt-1 font-semibold">{selected.loanId}</h3>
               </div>
               <button onClick={() => setSelected(null)} aria-label="Close details" className="rounded-lg p-2 text-[#718379] hover:bg-[#f2f6f3]">
                 <X size={20} />
@@ -458,9 +804,16 @@ export default function RiskPage() {
                 <Info icon={<ClipboardCheck size={16} />} label="Loan account" value={selected.loanId} />
                 <Info icon={<MapPin size={16} />} label="Region" value={selected.region} />
                 <Info icon={<Sprout size={16} />} label="Crop" value={selected.crop} />
+                <Info icon={<Activity size={16} />} label="Principal" value={money(selected.principal)} />
                 <Info icon={<Clock3 size={16} />} label="Days overdue" value={String(selected.daysOverdue)} />
-                <Info icon={<AlertTriangle size={16} />} label="Missed payments" value={String(selected.missedPayments)} />
-                <Info icon={<CalendarDays size={16} />} label="Last recorded payment" value={selected.lastPayment} />
+                <Info icon={<AlertTriangle size={16} />} label="Overdue contractual balance" value={money(selected.overdueAmount)} />
+                <Info icon={<AlertTriangle size={16} />} label="Overdue instalments" value={String(selected.missedPayments)} />
+                <Info icon={<Activity size={16} />} label="Partially paid instalments" value={String(selected.partialInstalments)} />
+                <Info icon={<CalendarDays size={16} />} label="Due within 7 days" value={money(selected.upcoming7Amount)} />
+                <Info icon={<CalendarDays size={16} />} label="Due within 30 days" value={money(selected.upcoming30Amount)} />
+                <Info icon={<CalendarDays size={16} />} label="Due within 60 days" value={money(selected.upcoming60Amount)} />
+                <Info icon={<CalendarDays size={16} />} label="Last recorded payment" value={formatDate(selected.lastPayment)} />
+                <Info icon={<CalendarDays size={16} />} label="Next instalment due" value={formatDate(selected.nextDue)} />
               </div>
 
               <div className="rounded-xl border border-[#e5ece8] p-4">
@@ -469,15 +822,9 @@ export default function RiskPage() {
                 <p className="mt-2 text-xs leading-5 text-[#819188]">{selected.recommendation}</p>
               </div>
 
-              <button
-                onClick={() => markReviewed(selected.id)}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#106e4d] px-4 py-3 text-sm font-semibold text-white hover:bg-[#0b593d]"
-              >
-                <CheckCircle2 size={17} />
-                Mark case as reviewed
-              </button>
-              <p className="text-center text-[11px] text-[#9aa79f]">
-                This review action is stored locally for demonstration only.
+              <p className="text-center text-[11px] leading-5 text-[#9aa79f]">
+                This indicator is calculated from the current repayment records.
+                Investigate the account before taking action.
               </p>
             </div>
           </div>

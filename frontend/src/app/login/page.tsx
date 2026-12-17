@@ -10,17 +10,18 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-
     setError("");
+    setMessage("");
     setLoading(true);
 
     try {
       const supabase = createClient();
-
       const { error: signInError } =
         await supabase.auth.signInWithPassword({
           email: email.trim(),
@@ -41,6 +42,40 @@ export default function LoginPage() {
     }
   }
 
+  async function handlePasswordReset() {
+    setError("");
+    setMessage("");
+
+    if (!email.trim()) {
+      setError("Enter your email address first.");
+      return;
+    }
+
+    setResetLoading(true);
+
+    try {
+      const supabase = createClient();
+      const { error: resetError } =
+        await supabase.auth.resetPasswordForEmail(email.trim(), {
+          redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
+        });
+
+      if (resetError) {
+        console.error("Supabase password reset error:", resetError);
+        setError(`Password reset failed: ${resetError.message}`);
+        return;
+      }
+
+      setMessage(
+        "If an account exists for this email, a password-reset link will be sent. Check your inbox.",
+      );
+    } catch {
+      setError("Something went wrong. Please try again.");
+    } finally {
+      setResetLoading(false);
+    }
+  }
+
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#F6F8F7] px-5 py-12">
       <div className="w-full max-w-md">
@@ -48,11 +83,9 @@ export default function LoginPage() {
           <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#172B25] text-xl font-bold text-white">
             A
           </div>
-
           <h1 className="text-2xl font-semibold tracking-tight text-[#172B25]">
             AgriCredit Pro
           </h1>
-
           <p className="mt-2 text-sm text-[#718078]">
             Agricultural finance and credit management
           </p>
@@ -63,7 +96,6 @@ export default function LoginPage() {
             <h2 className="text-xl font-semibold text-[#172B25]">
               Welcome back
             </h2>
-
             <p className="mt-1 text-sm text-[#718078]">
               Sign in to access your organisation workspace.
             </p>
@@ -77,7 +109,6 @@ export default function LoginPage() {
               >
                 Email address
               </label>
-
               <input
                 id="email"
                 type="email"
@@ -91,13 +122,22 @@ export default function LoginPage() {
             </div>
 
             <div>
-              <label
-                htmlFor="password"
-                className="mb-2 block text-sm font-medium text-[#34483F]"
-              >
-                Password
-              </label>
-
+              <div className="mb-2 flex items-center justify-between">
+                <label
+                  htmlFor="password"
+                  className="block text-sm font-medium text-[#34483F]"
+                >
+                  Password
+                </label>
+                <button
+                  type="button"
+                  onClick={handlePasswordReset}
+                  disabled={resetLoading}
+                  className="text-xs font-semibold text-[#527A65] transition hover:text-[#29463A] disabled:opacity-60"
+                >
+                  {resetLoading ? "Sending..." : "Forgot password?"}
+                </button>
+              </div>
               <input
                 id="password"
                 type="password"
@@ -116,6 +156,15 @@ export default function LoginPage() {
                 className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700"
               >
                 {error}
+              </p>
+            )}
+
+            {message && (
+              <p
+                role="status"
+                className="rounded-lg bg-[#F0F6F1] px-3 py-2 text-sm text-[#29463A]"
+              >
+                {message}
               </p>
             )}
 

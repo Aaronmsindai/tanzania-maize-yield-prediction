@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -24,101 +25,69 @@ import {
   Clock3,
   AlertCircle,
 } from "lucide-react";
+import LogoutButton from "@/components/auth/logout-button";
 
 type Farmer = {
   id: string;
+  databaseId: number;
   name: string;
   phone: string;
   email: string;
   region: string;
   district: string;
   village: string;
-  farmSize: number;
+  farmSize: number | null;
   crop: string;
   registrationDate: string;
   status: "Active" | "Pending" | "Inactive";
 };
 
-const initialFarmers: Farmer[] = [
-  {
-    id: "FMR-0001",
-    name: "John Michael",
-    phone: "+255 754 123 456",
-    email: "john@example.com",
-    region: "Mbeya",
-    district: "Mbarali",
-    village: "Rujewa",
-    farmSize: 4.5,
-    crop: "Maize",
-    registrationDate: "12 Dec 2026",
-    status: "Active",
-  },
-  {
-    id: "FMR-0002",
-    name: "Grace Joseph",
-    phone: "+255 713 456 789",
-    email: "grace@example.com",
-    region: "Arusha",
-    district: "Arusha",
-    village: "Moshono",
-    farmSize: 2.8,
-    crop: "Beans",
-    registrationDate: "10 Dec 2026",
-    status: "Active",
-  },
-  {
-    id: "FMR-0003",
-    name: "Peter Emmanuel",
-    phone: "+255 765 987 123",
-    email: "peter@example.com",
-    region: "Geita",
-    district: "Chato",
-    village: "Buseresere",
-    farmSize: 6.2,
-    crop: "Maize",
-    registrationDate: "08 Dec 2026",
-    status: "Pending",
-  },
-  {
-    id: "FMR-0004",
-    name: "Mary Andrew",
-    phone: "+255 687 234 567",
-    email: "mary@example.com",
-    region: "Mbeya",
-    district: "Rungwe",
-    village: "Tukuyu",
-    farmSize: 1.9,
-    crop: "Coffee",
-    registrationDate: "05 Dec 2026",
-    status: "Active",
-  },
-  {
-    id: "FMR-0005",
-    name: "David Charles",
-    phone: "+255 754 678 901",
-    email: "david@example.com",
-    region: "Mwanza",
-    district: "Magu",
-    village: "Kisesa",
-    farmSize: 3.6,
-    crop: "Rice",
-    registrationDate: "02 Dec 2026",
-    status: "Inactive",
-  },
-  {
-    id: "FMR-0006",
-    name: "Sarah Daniel",
-    phone: "+255 712 345 678",
-    email: "sarah@example.com",
-    region: "Geita",
-    district: "Geita",
-    village: "Nyankumbu",
-    farmSize: 5.1,
-    crop: "Maize",
-    registrationDate: "28 Nov 2026",
-    status: "Active",
-  },
-];
+
+type FarmerRow = {
+  id: number;
+  farmer_code: string;
+  full_name: string;
+  phone: string | null;
+  email: string | null;
+  region: string;
+  district: string | null;
+  village: string | null;
+  farm_size_ha: number | null;
+  primary_crop: string | null;
+  status: string;
+  created_at: string;
+};
+
+function mapDatabaseFarmer(row: FarmerRow): Farmer {
+  const validStatus =
+    row.status === "Active" ||
+    row.status === "Inactive" ||
+    row.status === "Pending"
+      ? row.status
+      : "Pending";
+
+  return {
+    id: row.farmer_code,
+    databaseId: row.id,
+    name: row.full_name,
+    phone: row.phone ?? "",
+    email: row.email ?? "",
+    region: row.region,
+    district: row.district ?? "",
+    village: row.village ?? "",
+    farmSize: row.farm_size_ha === null ? null : Number(row.farm_size_ha),
+    crop: row.primary_crop ?? "",
+    registrationDate: new Date(row.created_at).toLocaleDateString(
+      "en-GB",
+      {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      }
+    ),
+    status: validStatus,
+  };
+}
 
 const regions = [
   "All regions",
@@ -127,6 +96,7 @@ const regions = [
   "Arusha",
   "Mwanza",
   "Dar es Salaam",
+  "Morogoro",
 ];
 
 const emptyForm = {
@@ -137,18 +107,98 @@ const emptyForm = {
   district: "",
   village: "",
   farmSize: "",
-  crop: "Maize",
+  crop: "",
 };
 
 export default function FarmersPage() {
-  const [farmers, setFarmers] = useState(initialFarmers);
+  const supabase = useMemo(() => createClient(), []);
+
+  const [farmers, setFarmers] = useState<Farmer[]>([]);
+  const [organisationId, setOrganisationId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState("");
+
   const [search, setSearch] = useState("");
   const [region, setRegion] = useState("All regions");
   const [status, setStatus] = useState("All statuses");
   const [showForm, setShowForm] = useState(false);
+  const [editingFarmer, setEditingFarmer] = useState<Farmer | null>(null);
   const [selectedFarmer, setSelectedFarmer] = useState<Farmer | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadFarmers() {
+      setLoading(true);
+      setLoadError("");
+
+      try {
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+
+        if (userError || !user) {
+          throw new Error(
+            "Your session could not be verified. Please sign in again."
+          );
+        }
+
+        const { data: membership, error: membershipError } = await supabase
+          .from("organisation_members")
+          .select("organisation_id")
+          .eq("user_id", user.id)
+          .eq("status", "ACTIVE")
+          .maybeSingle();
+
+        if (membershipError) {
+          throw new Error("Unable to load your organisation membership.");
+        }
+
+        if (!membership) {
+          throw new Error("You do not have an active organisation membership.");
+        }
+
+        const { data, error: farmersError } = await supabase
+          .from("farmers")
+          .select(
+            "id, farmer_code, full_name, phone, email, region, district, village, farm_size_ha, primary_crop, status, created_at"
+          )
+          .eq("organisation_id", membership.organisation_id)
+          .order("created_at", { ascending: false });
+
+        if (farmersError) {
+          throw new Error(farmersError.message);
+        }
+
+        if (!cancelled) {
+          setOrganisationId(membership.organisation_id);
+          setFarmers((data ?? []).map((row) => mapDatabaseFarmer(row)));
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setLoadError(
+            err instanceof Error
+              ? err.message
+              : "Unable to load farmer records."
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    loadFarmers();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [supabase]);
 
   const filteredFarmers = useMemo(() => {
     return farmers.filter((farmer) => {
@@ -172,9 +222,12 @@ export default function FarmersPage() {
 
   const activeCount = farmers.filter((f) => f.status === "Active").length;
   const pendingCount = farmers.filter((f) => f.status === "Pending").length;
-  const totalHectares = farmers.reduce((sum, f) => sum + f.farmSize, 0);
+  const totalHectares = farmers.reduce(
+    (sum, f) => sum + (f.farmSize ?? 0),
+    0
+  );
 
-  function handleRegister(e: React.FormEvent<HTMLFormElement>) {
+  async function handleRegister(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
 
@@ -184,7 +237,8 @@ export default function FarmersPage() {
       !form.region ||
       !form.district.trim() ||
       !form.village.trim() ||
-      !form.farmSize
+      !form.farmSize ||
+      !form.crop.trim()
     ) {
       setError("Please complete all required fields.");
       return;
@@ -197,30 +251,119 @@ export default function FarmersPage() {
       return;
     }
 
-    const newFarmer: Farmer = {
-      id: `FMR-${String(Date.now()).slice(-6)}`,
-      name: form.name.trim(),
-      phone: form.phone.trim(),
-      email: form.email.trim(),
-      region: form.region,
-      district: form.district.trim(),
-      village: form.village.trim(),
-      farmSize: size,
-      crop: form.crop,
-      registrationDate: new Date().toLocaleDateString("en-GB", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      }),
-      status: "Pending",
-    };
+    if (!organisationId) {
+      setError(
+        "Your active organisation could not be identified. Refresh and try again."
+      );
+      return;
+    }
 
-    setFarmers((current) => [newFarmer, ...current]);
-    setForm(emptyForm);
-    setShowForm(false);
-    setSearch("");
-    setRegion("All regions");
-    setStatus("All statuses");
+    setSaving(true);
+
+    try {
+      if (editingFarmer) {
+        const { data: updatedRow, error: updateError } = await supabase
+          .from("farmers")
+          .update({
+            full_name: form.name.trim(),
+            phone: form.phone.trim(),
+            email: form.email.trim() || null,
+            region: form.region,
+            district: form.district.trim(),
+            village: form.village.trim(),
+            farm_size_ha: size,
+            primary_crop: form.crop.trim(),
+          })
+          .eq("id", editingFarmer.databaseId)
+          .eq("organisation_id", organisationId)
+          .select(
+            "id, farmer_code, full_name, phone, email, region, district, village, farm_size_ha, primary_crop, status, created_at"
+          )
+          .single();
+
+        if (updateError || !updatedRow) {
+          throw new Error(
+            updateError?.message ?? "The farmer could not be updated."
+          );
+        }
+
+        const updatedFarmer = mapDatabaseFarmer(updatedRow);
+
+        setFarmers((current) =>
+          current.map((farmer) =>
+            farmer.databaseId === updatedFarmer.databaseId
+              ? updatedFarmer
+              : farmer
+          )
+        );
+        setSelectedFarmer(updatedFarmer);
+        setEditingFarmer(null);
+        setForm(emptyForm);
+        setShowForm(false);
+        return;
+      }
+
+      let savedRow: FarmerRow | null = null;
+      let insertError: { code?: string; message: string } | null = null;
+
+      // farmer_code is globally unique, so generate a fresh code per attempt.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const farmerCode = `FMR-${crypto.randomUUID()
+          .slice(0, 8)
+          .toUpperCase()}`;
+
+        const result = await supabase
+          .from("farmers")
+          .insert({
+            farmer_code: farmerCode,
+            full_name: form.name.trim(),
+            phone: form.phone.trim(),
+            email: form.email.trim() || null,
+            region: form.region,
+            district: form.district.trim(),
+            village: form.village.trim(),
+            farm_size_ha: size,
+            primary_crop: form.crop.trim(),
+            status: "Pending",
+            organisation_id: organisationId,
+          })
+          .select(
+            "id, farmer_code, full_name, phone, email, region, district, village, farm_size_ha, primary_crop, status, created_at"
+          )
+          .single();
+
+        savedRow = result.data;
+        insertError = result.error;
+
+        if (!insertError) break;
+
+        // Retry only when the unique farmer code collides.
+        if (insertError.code !== "23505") break;
+      }
+
+      if (insertError || !savedRow) {
+        throw new Error(
+          insertError?.message ?? "The farmer could not be saved."
+        );
+      }
+
+      const newFarmer = mapDatabaseFarmer(savedRow);
+
+      setFarmers((current) => [newFarmer, ...current]);
+      setForm(emptyForm);
+      setShowForm(false);
+      setSearch("");
+      setRegion("All regions");
+      setStatus("All statuses");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to register this farmer."
+      );
+    } finally {
+      setSaving(false);
+    }
   }
 
   function statusStyle(value: Farmer["status"]) {
@@ -250,7 +393,8 @@ export default function FarmersPage() {
           </div>
         </div>
 
-        <div className="hidden items-center gap-3 sm:flex">
+        <div className="flex items-center gap-3">
+          <div className="hidden items-center gap-3 sm:flex">
           <div className="rounded-xl border border-[#e5ece8] px-4 py-2 text-sm text-[#718379]">
             Demo Lending Institution
             <ChevronDown className="ml-2 inline" size={15} />
@@ -258,6 +402,8 @@ export default function FarmersPage() {
           <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#e2eee7] text-sm font-semibold text-[#176b4a]">
             AO
           </div>
+        </div>
+        <LogoutButton />
         </div>
       </header>
 
@@ -278,7 +424,12 @@ export default function FarmersPage() {
 
           <div className="flex flex-wrap gap-3">
             <button
-              onClick={() => setShowForm(true)}
+              onClick={() => {
+                setEditingFarmer(null);
+                setForm(emptyForm);
+                setError("");
+                setShowForm(true);
+              }}
               className="flex items-center justify-center gap-2 rounded-xl bg-[#106c4b] px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0b593d]"
             >
               <Plus size={18} />
@@ -317,6 +468,18 @@ export default function FarmersPage() {
             tint="purple"
           />
         </section>
+
+        {loading && (
+          <p className="mb-4 rounded-xl border border-[#e4ece6] bg-white p-4 text-sm text-[#71877a]">
+            Loading farmer records...
+          </p>
+        )}
+
+        {loadError && (
+          <p className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            Could not load farmers: {loadError}
+          </p>
+        )}
 
         <section className="overflow-hidden rounded-2xl border border-[#e4ebe7] bg-white shadow-[0_2px_8px_rgba(20,55,40,0.025)]">
           <div className="flex flex-col justify-between gap-4 border-b border-[#edf1ee] p-5 lg:flex-row lg:items-center">
@@ -417,7 +580,9 @@ export default function FarmersPage() {
                       </p>
                     </td>
                     <td className="px-5 py-4 text-sm font-medium text-[#3e594b]">
-                      {farmer.farmSize.toFixed(1)} ha
+                      {farmer.farmSize === null
+                        ? "Not recorded"
+                        : `${farmer.farmSize.toFixed(1)} ha`}
                     </td>
                     <td className="px-5 py-4">
                       <span className="inline-flex items-center gap-2 text-sm text-[#63766b]">
@@ -449,7 +614,7 @@ export default function FarmersPage() {
                   </tr>
                 ))}
 
-                {filteredFarmers.length === 0 && (
+                {!loading && !loadError && filteredFarmers.length === 0 && (
                   <tr>
                     <td colSpan={7} className="px-6 py-16 text-center">
                       <Users
@@ -473,17 +638,15 @@ export default function FarmersPage() {
             <span>
               Showing {filteredFarmers.length} of {farmers.length} farmers
             </span>
-            <span>Demonstration records · Not connected to the database</span>
+            <span>Live organisation records · Supabase</span>
           </div>
         </section>
 
         <div className="mt-5 flex items-start gap-3 rounded-xl border border-[#e4ece6] bg-[#f0f6f2] p-4">
           <AlertCircle className="mt-0.5 shrink-0 text-[#438361]" size={17} />
           <p className="text-xs leading-5 text-[#71877a]">
-            Farmer records created here are temporary demonstration data held
-            in the browser session. We will connect registration and profile
-            management to the AgriCredit Pro backend in a later integration
-            stage.
+            Farmer profiles are stored securely in your organisation's database.
+            Access is controlled by your organisation membership and permissions.
           </p>
         </div>
       </div>
@@ -493,7 +656,9 @@ export default function FarmersPage() {
           <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
             <div className="sticky top-0 flex items-center justify-between border-b border-[#edf1ee] bg-white px-6 py-5">
               <div>
-                <h3 className="text-lg font-semibold">Register a farmer</h3>
+                <h3 className="text-lg font-semibold">
+                  {editingFarmer ? "Edit farmer" : "Register a farmer"}
+                </h3>
                 <p className="mt-1 text-xs text-[#91a097]">
                   Enter the farmer&apos;s personal and farm information.
                 </p>
@@ -501,6 +666,8 @@ export default function FarmersPage() {
               <button
                 onClick={() => {
                   setShowForm(false);
+                  setEditingFarmer(null);
+                  setForm(emptyForm);
                   setError("");
                 }}
                 className="rounded-lg p-2 text-[#718379] hover:bg-[#f2f6f3]"
@@ -563,6 +730,9 @@ export default function FarmersPage() {
                       }
                       className="field-input"
                     >
+                      {!regions.slice(1).includes(form.region) && (
+                        <option value={form.region}>{form.region}</option>
+                      )}
                       {regions.slice(1).map((item) => (
                         <option key={item}>{item}</option>
                       ))}
@@ -609,14 +779,16 @@ export default function FarmersPage() {
                       className="field-input"
                     />
                   </Field>
-                  <Field label="Primary crop">
+                  <Field label="Primary crop *">
                     <select
+                      required
                       value={form.crop}
                       onChange={(e) =>
                         setForm({ ...form, crop: e.target.value })
                       }
                       className="field-input"
                     >
+                      <option value="">Select primary crop</option>
                       <option>Maize</option>
                       <option>Rice</option>
                       <option>Beans</option>
@@ -640,16 +812,28 @@ export default function FarmersPage() {
               <div className="flex flex-col-reverse justify-end gap-3 border-t border-[#edf1ee] pt-5 sm:flex-row">
                 <button
                   type="button"
-                  onClick={() => setShowForm(false)}
+                  onClick={() => {
+                    setShowForm(false);
+                    setEditingFarmer(null);
+                    setForm(emptyForm);
+                    setError("");
+                  }}
                   className="rounded-xl border border-[#e2eae5] px-5 py-3 text-sm font-medium text-[#65796d] hover:bg-[#f8faf8]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-[#106c4b] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#0b593d]"
+                  disabled={saving}
+                  className="rounded-xl bg-[#106c4b] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#0b593d] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  Register farmer
+                  {saving
+                    ? editingFarmer
+                      ? "Updating farmer..."
+                      : "Saving farmer..."
+                    : editingFarmer
+                      ? "Save changes"
+                      : "Register farmer"}
                 </button>
               </div>
             </form>
@@ -701,6 +885,32 @@ export default function FarmersPage() {
                 </div>
               </div>
 
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingFarmer(selectedFarmer);
+                  setForm({
+                    name: selectedFarmer.name,
+                    phone: selectedFarmer.phone,
+                    email: selectedFarmer.email,
+                    region: selectedFarmer.region,
+                    district: selectedFarmer.district,
+                    village: selectedFarmer.village,
+                    farmSize:
+                      selectedFarmer.farmSize === null
+                        ? ""
+                        : String(selectedFarmer.farmSize),
+                    crop: selectedFarmer.crop,
+                  });
+                  setError("");
+                  setSelectedFarmer(null);
+                  setShowForm(true);
+                }}
+                className="mt-6 w-full rounded-xl border border-[#dce9e0] px-4 py-3 text-sm font-semibold text-[#16734f] transition hover:bg-[#f0f6f2]"
+              >
+                Edit farmer details
+              </button>
+
               <div className="mt-8 space-y-5">
                 <Detail
                   icon={<Phone size={17} />}
@@ -715,17 +925,29 @@ export default function FarmersPage() {
                 <Detail
                   icon={<MapPin size={17} />}
                   label="Farm location"
-                  value={`${selectedFarmer.village}, ${selectedFarmer.district}, ${selectedFarmer.region}`}
+                  value={
+                    [
+                      selectedFarmer.village,
+                      selectedFarmer.district,
+                      selectedFarmer.region,
+                    ]
+                      .filter(Boolean)
+                      .join(", ") || "Not recorded"
+                  }
                 />
                 <Detail
                   icon={<Sprout size={17} />}
                   label="Farm size"
-                  value={`${selectedFarmer.farmSize.toFixed(1)} hectares`}
+                  value={
+                    selectedFarmer.farmSize === null
+                      ? "Not recorded"
+                      : `${selectedFarmer.farmSize.toFixed(1)} hectares`
+                  }
                 />
                 <Detail
                   icon={<Wheat size={17} />}
                   label="Primary crop"
-                  value={selectedFarmer.crop}
+                  value={selectedFarmer.crop || "Not recorded"}
                 />
                 <Detail
                   icon={<CalendarDays size={17} />}
