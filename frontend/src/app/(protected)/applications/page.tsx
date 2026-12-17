@@ -389,7 +389,9 @@ export default function ApplicationsPage() {
   ).length;
 
   const approvedCount = applications.filter(
-    (application) => application.status === "Approved"
+    (application) =>
+      application.status === "Approved" ||
+      application.status === "Disbursed"
   ).length;
 
   const requestedTotal = applications.reduce(
@@ -688,7 +690,7 @@ export default function ApplicationsPage() {
           <Metric
             label="Approved applications"
             value={approvedCount.toString()}
-            detail="Officer workflow status"
+            detail="Approved, including disbursed"
             icon={<CheckCircle2 size={20} />}
             tint="blue"
           />
