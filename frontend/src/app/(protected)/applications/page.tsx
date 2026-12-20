@@ -51,6 +51,14 @@ type Application = {
   season?: string;
   notes?: string;
   initialDecision?: string | null;
+  seedsCost?: number | null;
+  fertilizerCost?: number | null;
+  pesticideCost?: number | null;
+  labourCost?: number | null;
+  machineryCost?: number | null;
+  irrigationCost?: number | null;
+  transportCost?: number | null;
+  otherCost?: number | null;
 };
 
 type DecisionHistoryRow = {
@@ -90,6 +98,14 @@ type ApplicationRow = {
   loan_purpose: string | null;
   season: string | null;
   notes: string | null;
+  seeds_cost: number | null;
+  fertilizer_cost: number | null;
+  pesticide_cost: number | null;
+  labour_cost: number | null;
+  machinery_cost: number | null;
+  irrigation_cost: number | null;
+  transport_cost: number | null;
+  other_cost: number | null;
 };
 
 const emptyForm = {
@@ -182,6 +198,14 @@ function mapDatabaseApplication(
     season: row.season ?? undefined,
     notes: row.notes ?? undefined,
     initialDecision: row.initial_assessment_decision ?? row.decision,
+    seedsCost: row.seeds_cost,
+    fertilizerCost: row.fertilizer_cost,
+    pesticideCost: row.pesticide_cost,
+    labourCost: row.labour_cost,
+    machineryCost: row.machinery_cost,
+    irrigationCost: row.irrigation_cost,
+    transportCost: row.transport_cost,
+    otherCost: row.other_cost,
   };
 }
 
@@ -230,7 +254,7 @@ export default function ApplicationsPage() {
           supabase
             .from("loan_applications")
             .select(
-              "id, date, region, area_ha, loan_amount, expected_revenue, interest_rate, total_expenses, term_months, farmer_id, workflow_status, decision, initial_assessment_decision, loan_purpose, season, notes"
+              "id, date, region, area_ha, loan_amount, expected_revenue, interest_rate, total_expenses, term_months, farmer_id, workflow_status, decision, initial_assessment_decision, loan_purpose, season, notes, seeds_cost, fertilizer_cost, pesticide_cost, labour_cost, machinery_cost, irrigation_cost, transport_cost, other_cost"
             )
             .eq("organisation_id", orgId)
             .order("date", { ascending: false }),
@@ -1135,6 +1159,37 @@ export default function ApplicationsPage() {
                 <div className="mt-3">
                   <SummaryRow label="Operating expenses" value={money(selected.expenses)} />
                 </div>
+                {[
+                  ["Seeds", selected.seedsCost],
+                  ["Fertiliser", selected.fertilizerCost],
+                  ["Pesticides and herbicides", selected.pesticideCost],
+                  ["Labour", selected.labourCost],
+                  ["Machinery", selected.machineryCost],
+                  ["Irrigation", selected.irrigationCost],
+                  ["Transport and storage", selected.transportCost],
+                  ["Other production costs", selected.otherCost],
+                ].some(([, value]) => value !== null && value !== undefined) ? (
+                  <div className="mt-3 space-y-2">
+                    {[
+                      ["Seeds", selected.seedsCost],
+                      ["Fertiliser", selected.fertilizerCost],
+                      ["Pesticides and herbicides", selected.pesticideCost],
+                      ["Labour", selected.labourCost],
+                      ["Machinery", selected.machineryCost],
+                      ["Irrigation", selected.irrigationCost],
+                      ["Transport and storage", selected.transportCost],
+                      ["Other production costs", selected.otherCost],
+                    ].map(([label, value]) => (
+                      <SummaryRow
+                        key={String(label)}
+                        label={String(label)}
+                        value={value === null || value === undefined ? "Not recorded" : money(Number(value))}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-3 text-xs text-[#7d9184]">No production-cost breakdown was recorded on this application.</p>
+                )}
                 <div className="mt-3 border-t border-[#edf1ee] pt-3">
                   <SummaryRow
                     label="Net farm income"

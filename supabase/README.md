@@ -10,7 +10,7 @@ This directory holds local bootstrap files, forward migrations, and pgTAP tests.
 4. Apply every file in `migrations/` in filename order.
 5. Run every file in `tests/` with `pg_prove`.
 
-The current migration set ends at `20261220000033_farm_updates_and_field_officers.sql`. The current SQL tests end at `019_farm_updates_and_field_officers.test.sql`.
+The current migration set ends at `20261220000035_staff_invites_activity_and_external_sources.sql`. The current SQL tests end at `021_staff_invites_activity_and_reminders.test.sql`.
 
 ## Hosted projects
 

@@ -9,6 +9,8 @@ describe("maize yield-class model", () => {
     expect(status.originalModelFilePresent).toBe(false);
     expect(status.holdout.note).toContain("not a repayment forecast");
     expect(status.majorityBaselineAccuracy).toBeGreaterThan(status.holdout.accuracy);
+    expect(status.crossValidation.folds).toBe(5);
+    expect(status.crossValidation.accuracyMean).toBeLessThan(status.majorityBaselineAccuracy);
   });
 
   it("returns a probability between 0 and 1 for a recorded field", () => {

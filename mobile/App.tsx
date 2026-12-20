@@ -25,6 +25,7 @@ import { resolveMobileAccountDestination } from "./src/lib/account-routing";
 import {
   canRecordFieldVisits,
   canRecordRepayments,
+  canRegisterFarmers,
   canReviewApplications,
 } from "./src/lib/permissions";
 import {
@@ -120,6 +121,29 @@ export default function App() {
   const [selectedScheduleId, setSelectedScheduleId] = useState("");
   const [visitNote, setVisitNote] = useState("");
   const [queueCount, setQueueCount] = useState(0);
+  const [selectedCropId, setSelectedCropId] = useState("");
+  const [actualHarvestDate, setActualHarvestDate] = useState("");
+  const [actualYield, setActualYield] = useState("");
+  const [actualRevenue, setActualRevenue] = useState("");
+  const [actualExpenses, setActualExpenses] = useState("");
+  const [newFarmerName, setNewFarmerName] = useState("");
+  const [newFarmerPhone, setNewFarmerPhone] = useState("");
+  const [newFarmerRegion, setNewFarmerRegion] = useState("");
+  const [newFarmerDistrict, setNewFarmerDistrict] = useState("");
+  const [newFarmerVillage, setNewFarmerVillage] = useState("");
+  const [newFarmerSize, setNewFarmerSize] = useState("");
+  const [newFarmerCrop, setNewFarmerCrop] = useState("Maize");
+  const [fieldVisits, setFieldVisits] = useState<Array<Record<string, string | null>>>([]);
+  const [newPassword, setNewPassword] = useState("");
+  const [costSeeds, setCostSeeds] = useState("");
+  const [costFertilizer, setCostFertilizer] = useState("");
+  const [costPesticide, setCostPesticide] = useState("");
+  const [costLabour, setCostLabour] = useState("");
+  const [costMachinery, setCostMachinery] = useState("");
+  const [costIrrigation, setCostIrrigation] = useState("");
+  const [costTransport, setCostTransport] = useState("");
+  const [costOther, setCostOther] = useState("");
+  const [staffInvitations, setStaffInvitations] = useState<Array<{ invitation_id: string; organisation_name: string; role: string }>>([]);
 
   useEffect(() => {
     void AsyncStorage.getItem("agricredit.locale").then((stored) => {
@@ -202,6 +226,10 @@ export default function App() {
       setRole(membership?.role ?? null);
       setOrganisationId(membership?.organisation_id ?? null);
       setWorkspace(destination === "application" ? "onboarding" : destination);
+      if (destination === "onboarding" || destination === "application") {
+        const invitationRows = await supabase.rpc("list_my_staff_invitations");
+        setStaffInvitations(Array.isArray(invitationRows.data) ? invitationRows.data : []);
+      }
       if (farmerResult.data?.preferred_language === "sw" || farmerResult.data?.preferred_language === "en") {
         setLocale(farmerResult.data.preferred_language);
       }
@@ -234,14 +262,21 @@ export default function App() {
 
       if (destination === "lender" && membership?.organisation_id) {
         const orgId = membership.organisation_id;
-        const [farmerRows, applicationRows, loanRows, scheduleRows, memberRows, entitlementRows] = await Promise.all([
-          supabase.from("farmers").select("id, farmer_code, full_name, region, primary_crop, status").eq("organisation_id", orgId).limit(50),
+        const [farmerRows, applicationRows, loanRows, scheduleRows, memberRows, entitlementRows, visitRows] = await Promise.all([
+          supabase.from("farmers").select("id, farmer_code, full_name, phone, region, primary_crop, status").eq("organisation_id", orgId).limit(50),
           supabase.from("loan_applications").select("id, loan_amount, workflow_status, farmer_id, repayment_coverage, season").eq("organisation_id", orgId).limit(50),
           supabase.from("loans").select("id, principal, status, farmer_id, total_repayment").eq("organisation_id", orgId).limit(50),
           supabase.from("repayment_schedule").select("id, loan_id, due_date, amount_due, amount_paid, status").eq("organisation_id", orgId).limit(100),
           supabase.from("organisation_members").select("user_id, role, status").eq("organisation_id", orgId),
           supabase.rpc("get_my_organisation_entitlements", { p_organisation_id: orgId }),
+          supabase.from("field_captures").select("id, kind, captured_at, payload").eq("organisation_id", orgId).order("captured_at", { ascending: false }).limit(20),
         ]);
+        setFieldVisits((visitRows.data ?? []).map((row) => ({
+          id: String(row.id),
+          kind: String(row.kind),
+          captured_at: String(row.captured_at),
+          note: row.payload && typeof row.payload === "object" && "note" in row.payload ? String(row.payload.note) : "",
+        })));
         setLenderFarmers((farmerRows.data ?? []) as Array<Record<string, string | number | null>>);
         setLenderApplications((applicationRows.data ?? []) as Array<Record<string, string | number | null>>);
         setLenderLoans((loanRows.data ?? []) as Array<Record<string, string | number | null>>);
@@ -502,6 +537,23 @@ export default function App() {
         if (farmError) throw new Error(farmError.message);
         return "accepted";
       }
+      if (item.kind === "farmer_registration") {
+        if (!organisationId) throw new Error("An organisation membership is required to register a farmer.");
+        const { error: registerError } = await supabase.rpc("register_organisation_farmer_capture", {
+          p_organisation_id: organisationId,
+          p_client_id: item.id,
+          p_full_name: item.payload.fullName,
+          p_phone: item.payload.phone || null,
+          p_email: null,
+          p_region: item.payload.region,
+          p_district: item.payload.district || null,
+          p_village: item.payload.village || null,
+          p_farm_size_ha: Number(item.payload.farmSize),
+          p_primary_crop: item.payload.crop,
+        });
+        if (registerError) throw new Error(registerError.message);
+        return "accepted";
+      }
       if (item.kind === "crop_cycle") {
         const { data: cropId, error: cropError } = await supabase.rpc("add_own_farm_crop_capture", {
           p_client_id: item.id,
@@ -561,6 +613,112 @@ export default function App() {
     else await loadWorkspace();
   }
 
+  async function saveHarvest() {
+    const crop = crops.find((item) => String(item.id) === selectedCropId);
+    if (!crop) {
+      setError("Select a crop before recording a harvest.");
+      return;
+    }
+    const { error: harvestError } = await supabase.rpc("update_own_farm_crop", {
+      p_crop_id: selectedCropId,
+      p_crop: String(crop.crop ?? cropName),
+      p_season: String(crop.season ?? season),
+      p_planted_on: crop.planted_on ? String(crop.planted_on) : null,
+      p_harvested_on: actualHarvestDate || null,
+      p_yield_kg: actualYield ? Number(actualYield) : null,
+      p_gross_revenue: actualRevenue ? Number(actualRevenue) : null,
+      p_production_expenses: actualExpenses ? Number(actualExpenses) : null,
+    });
+    if (harvestError) {
+      setError("Unable to save this harvest. The previous crop record was kept.");
+      return;
+    }
+    const costs = [costSeeds, costFertilizer, costPesticide, costLabour, costMachinery, costIrrigation, costTransport, costOther];
+    if (costs.some((value) => value.trim())) {
+      const { error: costError } = await supabase.rpc("save_own_crop_cost_breakdown", {
+        p_crop_id: selectedCropId,
+        p_seeds_cost: costSeeds ? Number(costSeeds) : null,
+        p_fertilizer_cost: costFertilizer ? Number(costFertilizer) : null,
+        p_pesticide_cost: costPesticide ? Number(costPesticide) : null,
+        p_labour_cost: costLabour ? Number(costLabour) : null,
+        p_machinery_cost: costMachinery ? Number(costMachinery) : null,
+        p_irrigation_cost: costIrrigation ? Number(costIrrigation) : null,
+        p_transport_cost: costTransport ? Number(costTransport) : null,
+        p_other_cost: costOther ? Number(costOther) : null,
+      });
+      if (costError) {
+        setError("The harvest was saved, but the production-cost breakdown could not be stored.");
+        return;
+      }
+    }
+    setNotice("Harvest saved.");
+    await loadWorkspace();
+  }
+
+  async function registerFieldFarmer() {
+    if (!organisationId || !canRegisterFarmers(role)) {
+      setError("Your role cannot register farmers.");
+      return;
+    }
+    const clientId = `farmer-${Date.now()}`;
+    const payload = {
+      fullName: newFarmerName.trim(),
+      phone: newFarmerPhone.trim(),
+      region: newFarmerRegion.trim(),
+      district: newFarmerDistrict.trim(),
+      village: newFarmerVillage.trim(),
+      farmSize: newFarmerSize.trim(),
+      crop: newFarmerCrop.trim(),
+    };
+    if (!session) {
+      await enqueueOfflineCapture({
+        id: clientId,
+        kind: "farmer_registration",
+        payload,
+        createdAt: new Date().toISOString(),
+      });
+      setQueueCount(listOfflineCaptures().length);
+      setNotice(copy.queued);
+      return;
+    }
+    const { error: registerError } = await supabase.rpc("register_organisation_farmer_capture", {
+      p_organisation_id: organisationId,
+      p_client_id: clientId,
+      p_full_name: payload.fullName,
+      p_phone: payload.phone || null,
+      p_email: null,
+      p_region: payload.region,
+      p_district: payload.district || null,
+      p_village: payload.village || null,
+      p_farm_size_ha: Number(payload.farmSize),
+      p_primary_crop: payload.crop,
+    });
+    if (registerError) {
+      await enqueueOfflineCapture({
+        id: clientId,
+        kind: "farmer_registration",
+        payload,
+        createdAt: new Date().toISOString(),
+      });
+      setQueueCount(listOfflineCaptures().length);
+      setNotice(copy.queued);
+      return;
+    }
+    setNewFarmerName("");
+    setNotice("Farmer registered. The farmer account is not linked until they approve an invitation.");
+    await loadWorkspace();
+  }
+
+  async function inviteFarmer(farmerId: number, phone: string) {
+    const { error: invitationError } = await supabase.rpc("create_farmer_link_invitation", {
+      p_organisation_farmer_id: farmerId,
+      p_invited_phone: phone || null,
+      p_expires_in_hours: 72,
+    });
+    if (invitationError) setError("Unable to create a farmer invitation.");
+    else setNotice("Invitation created. The farmer must sign in and approve it before any link exists.");
+  }
+
   async function submitApplication() {
     if (!selectedLender) {
       setError("Approve a lender invitation before submitting an application.");
@@ -576,6 +734,16 @@ export default function App() {
       p_loan_purpose: applicationPurpose.trim(),
       p_season: season,
       p_notes: "Submitted from the mobile farmer portal",
+      p_farm_id: selectedFarmId || null,
+      p_crop_id: selectedCropId || null,
+      p_seeds_cost: costSeeds ? Number(costSeeds) : null,
+      p_fertilizer_cost: costFertilizer ? Number(costFertilizer) : null,
+      p_pesticide_cost: costPesticide ? Number(costPesticide) : null,
+      p_labour_cost: costLabour ? Number(costLabour) : null,
+      p_machinery_cost: costMachinery ? Number(costMachinery) : null,
+      p_irrigation_cost: costIrrigation ? Number(costIrrigation) : null,
+      p_transport_cost: costTransport ? Number(costTransport) : null,
+      p_other_cost: costOther ? Number(costOther) : null,
     });
     if (applicationError) setError("Unable to submit this application.");
     else {
@@ -729,6 +897,27 @@ export default function App() {
                 <>
                   <Field label={copy.fullName} value={fullName} onChange={setFullName} />
                   <Pressable style={styles.button} onPress={() => void handleRegister()}><Text style={styles.buttonText}>{copy.register}</Text></Pressable>
+                  {staffInvitations.map((invitation) => (
+                    <View key={invitation.invitation_id}>
+                      <Text style={styles.notice}>{copy.staffInvitation}: {invitation.organisation_name} · {invitation.role}</Text>
+                      <Pressable
+                        style={styles.button}
+                        onPress={() => void supabase.rpc("respond_to_staff_invitation", {
+                          p_invitation_id: invitation.invitation_id,
+                          p_decision: "ACCEPTED",
+                          p_invitation_token: null,
+                        }).then(({ error: invitationError }) => {
+                          if (invitationError) setError("Unable to accept this staff invitation.");
+                          else {
+                            setNotice("Staff invitation accepted. Reload to open the lender workspace.");
+                            void loadWorkspace();
+                          }
+                        })}
+                      >
+                        <Text style={styles.buttonText}>{copy.acceptInvitation}</Text>
+                      </Pressable>
+                    </View>
+                  ))}
                 </>
               ) : null}
 
@@ -773,9 +962,20 @@ export default function App() {
                         </Pressable>
                       ))}
                       {crops.map((crop) => (
-                        <Text key={String(crop.id)} style={styles.notice}>
-                          {String(crop.crop)} · {String(crop.season ?? "")} · harvest {String(crop.harvested_on ?? crop.expected_harvest_date ?? "not recorded")} · yield {String(crop.yield_kg ?? "not recorded")} · sale {String(crop.expected_sale_date ?? "not recorded")} · {String(crop.date_basis ?? "ESTIMATED")}
-                        </Text>
+                        <Pressable key={String(crop.id)} style={styles.secondaryButton} onPress={() => {
+                          setSelectedCropId(String(crop.id));
+                          setSelectedFarmId(String(crop.farm_id ?? selectedFarmId));
+                          setCropName(String(crop.crop ?? "Maize"));
+                          setSeason(String(crop.season ?? ""));
+                          setActualHarvestDate(String(crop.harvested_on ?? ""));
+                          setActualYield(crop.yield_kg == null ? "" : String(crop.yield_kg));
+                          setActualRevenue(crop.gross_revenue == null ? "" : String(crop.gross_revenue));
+                          setActualExpenses(crop.production_expenses == null ? "" : String(crop.production_expenses));
+                        }}>
+                          <Text style={styles.secondaryButtonText}>
+                            {selectedCropId === String(crop.id) ? "Selected: " : ""}{String(crop.crop)} · {String(crop.season ?? "")} · harvest {String(crop.harvested_on ?? crop.expected_harvest_date ?? "not recorded")} · yield {String(crop.yield_kg ?? "not recorded")}
+                          </Text>
+                        </Pressable>
                       ))}
                       <Field label="Farm name" value={farmName} onChange={setFarmName} />
                       <Field label="Region" value={region} onChange={setRegion} />
@@ -787,14 +987,31 @@ export default function App() {
                       <Pressable style={styles.secondaryButton} onPress={() => void captureGps()}><Text style={styles.secondaryButtonText}>{copy.captureGps}</Text></Pressable>
                       <Pressable style={styles.button} onPress={() => void saveFarm()}><Text style={styles.buttonText}>{copy.save}</Text></Pressable>
                       {selectedFarmId ? (
-                        <Pressable style={styles.secondaryButton} onPress={() => void updateSelectedFarm()}><Text style={styles.secondaryButtonText}>Update selected farm</Text></Pressable>
+                        <Pressable style={styles.secondaryButton} onPress={() => void updateSelectedFarm()}><Text style={styles.secondaryButtonText}>{copy.updateFarm}</Text></Pressable>
                       ) : null}
                       <Field label="Crop" value={cropName} onChange={setCropName} />
                       <Field label="Season" value={season} onChange={setSeason} />
                       <Field label="Planting month" value={plantingMonth} onChange={setPlantingMonth} />
                       <Field label="Expected harvest YYYY-MM-DD" value={harvestDate} onChange={setHarvestDate} />
                       <Field label="Expected sale YYYY-MM-DD" value={saleDate} onChange={setSaleDate} />
-                      <Pressable style={styles.button} onPress={() => void saveCropCycle()}><Text style={styles.buttonText}>Save crop cycle</Text></Pressable>
+                      <Pressable style={styles.button} onPress={() => void saveCropCycle()}><Text style={styles.buttonText}>{copy.saveCrop}</Text></Pressable>
+                      {selectedCropId ? (
+                        <>
+                          <Field label={copy.yieldKg} value={actualYield} onChange={setActualYield} />
+                          <Field label={copy.revenue} value={actualRevenue} onChange={setActualRevenue} />
+                          <Field label={copy.expenses} value={actualExpenses} onChange={setActualExpenses} />
+                          <Field label="Harvested YYYY-MM-DD" value={actualHarvestDate} onChange={setActualHarvestDate} />
+                          <Field label={copy.seedsCost} value={costSeeds} onChange={setCostSeeds} />
+                          <Field label={copy.fertilizerCost} value={costFertilizer} onChange={setCostFertilizer} />
+                          <Field label={copy.pesticideCost} value={costPesticide} onChange={setCostPesticide} />
+                          <Field label={copy.labourCost} value={costLabour} onChange={setCostLabour} />
+                          <Field label={copy.machineryCost} value={costMachinery} onChange={setCostMachinery} />
+                          <Field label={copy.irrigationCost} value={costIrrigation} onChange={setCostIrrigation} />
+                          <Field label={copy.transportCost} value={costTransport} onChange={setCostTransport} />
+                          <Field label={copy.otherCost} value={costOther} onChange={setCostOther} />
+                          <Pressable style={styles.button} onPress={() => void saveHarvest()}><Text style={styles.buttonText}>{copy.saveHarvest}</Text></Pressable>
+                        </>
+                      ) : null}
                     </>
                   ) : null}
                   {farmerTab === "loans" ? (
@@ -814,6 +1031,14 @@ export default function App() {
                       <Field label="Purpose" value={applicationPurpose} onChange={setApplicationPurpose} />
                       <Field label="Expected revenue" value={applicationRevenue} onChange={setApplicationRevenue} />
                       <Field label="Expenses" value={applicationExpenses} onChange={setApplicationExpenses} />
+                      <Field label={copy.seedsCost} value={costSeeds} onChange={setCostSeeds} />
+                      <Field label={copy.fertilizerCost} value={costFertilizer} onChange={setCostFertilizer} />
+                      <Field label={copy.pesticideCost} value={costPesticide} onChange={setCostPesticide} />
+                      <Field label={copy.labourCost} value={costLabour} onChange={setCostLabour} />
+                      <Field label={copy.machineryCost} value={costMachinery} onChange={setCostMachinery} />
+                      <Field label={copy.irrigationCost} value={costIrrigation} onChange={setCostIrrigation} />
+                      <Field label={copy.transportCost} value={costTransport} onChange={setCostTransport} />
+                      <Field label={copy.otherCost} value={costOther} onChange={setCostOther} />
                       <Pressable style={styles.button} onPress={() => void submitApplication()}><Text style={styles.buttonText}>Submit application</Text></Pressable>
                     </>
                   ) : null}
@@ -869,9 +1094,32 @@ export default function App() {
                       Role {role}. {lenderFarmers.length} farmer(s). {portfolio.active} active loan(s). Outstanding {formatTzs(portfolio.outstanding, locale)}. {portfolio.overdue} overdue instalment(s).
                     </Text>
                   ) : null}
-                  {lenderTab === "farmers" ? lenderFarmers.map((farmer) => (
-                    <Text key={String(farmer.id)} style={styles.notice}>{String(farmer.full_name)} · {String(farmer.region)} · {String(farmer.primary_crop ?? "")}</Text>
-                  )) : null}
+                  {lenderTab === "farmers" ? (
+                    <>
+                      {lenderFarmers.map((farmer) => (
+                        <View key={String(farmer.id)}>
+                          <Text style={styles.notice}>{String(farmer.full_name)} · {String(farmer.region)} · {String(farmer.primary_crop ?? "")}</Text>
+                          {canRegisterFarmers(role) ? (
+                            <Pressable style={styles.secondaryButton} onPress={() => void inviteFarmer(Number(farmer.id), String(farmer.phone ?? ""))}>
+                              <Text style={styles.secondaryButtonText}>{copy.inviteFarmer}</Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      ))}
+                      {canRegisterFarmers(role) ? (
+                        <>
+                          <Field label={copy.fullName} value={newFarmerName} onChange={setNewFarmerName} />
+                          <Field label={copy.phone} value={newFarmerPhone} onChange={setNewFarmerPhone} />
+                          <Field label="Region" value={newFarmerRegion} onChange={setNewFarmerRegion} />
+                          <Field label="District" value={newFarmerDistrict} onChange={setNewFarmerDistrict} />
+                          <Field label="Village" value={newFarmerVillage} onChange={setNewFarmerVillage} />
+                          <Field label="Farm size hectares" value={newFarmerSize} onChange={setNewFarmerSize} />
+                          <Field label="Primary crop" value={newFarmerCrop} onChange={setNewFarmerCrop} />
+                          <Pressable style={styles.button} onPress={() => void registerFieldFarmer()}><Text style={styles.buttonText}>{copy.registerFarmer}</Text></Pressable>
+                        </>
+                      ) : null}
+                    </>
+                  ) : null}
                   {lenderTab === "applications" ? (
                     <>
                       <Text style={styles.notice}>{copy.yieldNote} Underwriting yield notes stay hidden from farmers.</Text>
@@ -882,6 +1130,7 @@ export default function App() {
                           {canReviewApplications(role) ? (
                             <>
                               <Pressable style={styles.button} onPress={() => void reviewApplication(Number(application.id), "APPROVED")}><Text style={styles.buttonText}>{copy.approve}</Text></Pressable>
+                              <Pressable style={styles.secondaryButton} onPress={() => void reviewApplication(Number(application.id), "NEEDS_INFORMATION")}><Text style={styles.secondaryButtonText}>{copy.needsInformation}</Text></Pressable>
                               <Pressable style={styles.secondaryButton} onPress={() => void reviewApplication(Number(application.id), "REJECTED")}><Text style={styles.secondaryButtonText}>{copy.reject}</Text></Pressable>
                             </>
                           ) : null}
@@ -917,6 +1166,10 @@ export default function App() {
                         </>
                       ) : null}
                       <Pressable style={styles.secondaryButton} onPress={() => void syncQueue()}><Text style={styles.secondaryButtonText}>{copy.sync}</Text></Pressable>
+                      <Text style={styles.heading}>{copy.visitHistory}</Text>
+                      {fieldVisits.map((visit) => (
+                        <Text key={String(visit.id)} style={styles.notice}>{String(visit.kind)} · {String(visit.captured_at)} · {String(visit.note ?? "")}</Text>
+                      ))}
                       <Text style={styles.heading}>{copy.team}</Text>
                       {members.map((member) => <Text key={String(member.user_id)} style={styles.notice}>{String(member.role)} · {String(member.status)}</Text>)}
                       <Text style={styles.heading}>{copy.billing}</Text>
@@ -929,6 +1182,19 @@ export default function App() {
 
               {workspace === "platform" ? <Text style={styles.notice}>Platform administration stays on the web app. Lender financial records are not shown here.</Text> : null}
 
+              <Field label={copy.changePassword} value={newPassword} onChange={setNewPassword} secret />
+              <Pressable
+                style={styles.secondaryButton}
+                onPress={() => void supabase.auth.updateUser({ password: newPassword }).then(({ error: passwordError }) => {
+                  if (passwordError || newPassword.length < 8) setError("Unable to update your password. Use at least 8 characters.");
+                  else {
+                    setNewPassword("");
+                    setNotice("Password updated.");
+                  }
+                })}
+              >
+                <Text style={styles.secondaryButtonText}>{copy.changePassword}</Text>
+              </Pressable>
               <Pressable style={styles.button} onPress={() => void handleSignOut()}><Text style={styles.buttonText}>{copy.signOut}</Text></Pressable>
             </View>
           )}

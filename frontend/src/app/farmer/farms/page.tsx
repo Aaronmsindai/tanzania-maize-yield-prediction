@@ -30,7 +30,7 @@ async function FarmerFarmsContent() {
     .order("created_at", { ascending: false });
   const { data: crops } = await supabase
     .from("farmer_farm_crops")
-    .select("id, farm_id, crop, season, planted_on, harvested_on, yield_kg, gross_revenue, production_expenses")
+    .select("id, farm_id, crop, season, planted_on, harvested_on, yield_kg, gross_revenue, production_expenses, seeds_cost, fertilizer_cost, pesticide_cost, labour_cost, machinery_cost, irrigation_cost, transport_cost, other_cost")
     .order("created_at", { ascending: false });
 
   return (
@@ -110,6 +110,14 @@ async function FarmerFarmsContent() {
                   <input name="yieldKg" defaultValue={crop.yield_kg ?? ""} placeholder={copy.yieldKg} className="rounded-xl border bg-white px-3 py-2 text-sm" />
                   <input name="grossRevenue" defaultValue={crop.gross_revenue ?? ""} placeholder={copy.grossRevenue} className="rounded-xl border bg-white px-3 py-2 text-sm" />
                   <input name="productionExpenses" defaultValue={crop.production_expenses ?? ""} placeholder={copy.productionExpenses} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                  <input name="seedsCost" defaultValue={crop.seeds_cost ?? ""} placeholder={copy.seedsCost} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                  <input name="fertilizerCost" defaultValue={crop.fertilizer_cost ?? ""} placeholder={copy.fertilizerCost} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                  <input name="pesticideCost" defaultValue={crop.pesticide_cost ?? ""} placeholder={copy.pesticideCost} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                  <input name="labourCost" defaultValue={crop.labour_cost ?? ""} placeholder={copy.labourCost} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                  <input name="machineryCost" defaultValue={crop.machinery_cost ?? ""} placeholder={copy.machineryCost} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                  <input name="irrigationCost" defaultValue={crop.irrigation_cost ?? ""} placeholder={copy.irrigationCost} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                  <input name="transportCost" defaultValue={crop.transport_cost ?? ""} placeholder={copy.transportCost} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                  <input name="otherCost" defaultValue={crop.other_cost ?? ""} placeholder={copy.otherCost} className="rounded-xl border bg-white px-3 py-2 text-sm" />
                   <button className="rounded-xl border px-4 py-2 text-sm font-semibold md:col-span-2">
                     {copy.updateHarvest}
                   </button>
@@ -118,14 +126,14 @@ async function FarmerFarmsContent() {
               {farmCrops.map((crop) => (
                 <form key={`cycle-${crop.id}`} action={saveOwnCropCycle} className="mt-3 grid gap-2 md:grid-cols-2">
                   <input type="hidden" name="cropId" value={crop.id} />
-                  <input name="plantingMonth" placeholder="Planting month 1-12" className="rounded-xl border bg-white px-3 py-2 text-sm" />
-                  <input name="harvestMonth" placeholder="Expected harvest month 1-12" className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                  <input name="plantingMonth" placeholder={copy.plantingMonth} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                  <input name="harvestMonth" placeholder={copy.harvestMonth} className="rounded-xl border bg-white px-3 py-2 text-sm" />
                   <input name="harvestDate" type="date" className="rounded-xl border bg-white px-3 py-2 text-sm" />
                   <input name="saleDate" type="date" className="rounded-xl border bg-white px-3 py-2 text-sm" />
-                  <input name="otherIncome" placeholder="Other expected income" className="rounded-xl border bg-white px-3 py-2 text-sm" />
-                  <input name="obligations" placeholder="Existing repayment obligations" className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                  <input name="otherIncome" placeholder={copy.otherIncome} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                  <input name="obligations" placeholder={copy.obligations} className="rounded-xl border bg-white px-3 py-2 text-sm" />
                   <button className="rounded-xl border px-4 py-2 text-sm font-semibold md:col-span-2">
-                    {locale === "sw" ? "Hifadhi tarehe za msimu zilizokadiriwa" : "Save estimated seasonal dates"}
+                    {copy.saveSeasonalDates}
                   </button>
                 </form>
               ))}
@@ -144,6 +152,14 @@ async function FarmerFarmsContent() {
                 <input name="yieldKg" placeholder={copy.yieldKg} className="rounded-xl border bg-white px-3 py-2 text-sm" />
                 <input name="grossRevenue" placeholder={copy.grossRevenue} className="rounded-xl border bg-white px-3 py-2 text-sm" />
                 <input name="productionExpenses" placeholder={copy.productionExpenses} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="seedsCost" placeholder={copy.seedsCost} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="fertilizerCost" placeholder={copy.fertilizerCost} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="pesticideCost" placeholder={copy.pesticideCost} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="labourCost" placeholder={copy.labourCost} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="machineryCost" placeholder={copy.machineryCost} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="irrigationCost" placeholder={copy.irrigationCost} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="transportCost" placeholder={copy.transportCost} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="otherCost" placeholder={copy.otherCost} className="rounded-xl border bg-white px-3 py-2 text-sm" />
                 <button className="rounded-xl border border-[#172B25] px-4 py-2 text-sm font-semibold">
                   {copy.addCropRecord}
                 </button>

@@ -25,6 +25,8 @@ export default function ModuleShell({
     ["/integrations", copy.navIntegrations],
     ["/monitoring", copy.navMonitoring],
     ["/reports", copy.navReports],
+    ["/notifications", copy.navNotifications],
+    ["/activity", copy.navActivity],
     ["/billing", copy.navBilling],
     ["/organisation", copy.navSettings],
   ] as const;

@@ -16,6 +16,8 @@ export default async function FarmerDashboardPage() {
     { href: "/farmer/loans", label: copy.farmerLoansTitle },
     { href: "/farmer/passport", label: copy.creditPassport },
     { href: "/farmer/notifications", label: copy.notifications },
+    { href: "/farmer/activity", label: copy.farmerActivity },
+    { href: "/account/security", label: copy.accountSecurity },
   ];
   const account = await loadAccountContext();
   const supabase = await createClient();

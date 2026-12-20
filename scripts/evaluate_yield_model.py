@@ -13,7 +13,7 @@ from pathlib import Path
 import pandas as pd
 from sklearn.dummy import DummyClassifier
 from sklearn.metrics import accuracy_score, roc_auc_score
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import StratifiedKFold, cross_val_score, train_test_split
 
 import sys
 
@@ -53,6 +53,10 @@ def main() -> None:
     majority_prediction = majority.predict(test_x)
     majority_probability = majority.predict_proba(test_x)[:, 1]
 
+    folds = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    cv_accuracy = cross_val_score(build_model(), features, target, cv=folds, scoring="accuracy")
+    cv_auc = cross_val_score(build_model(), features, target, cv=folds, scoring="roc_auc")
+
     payload = {
         "modelVersion": "rf-high-yield-sample-v2",
         "trainingSource": "sample_data.csv",
@@ -67,6 +71,13 @@ def main() -> None:
         "majorityBaseline": {
             "accuracy": float(accuracy_score(test_y, majority_prediction)),
             "rocAuc": float(roc_auc_score(test_y, majority_probability)),
+        },
+        "crossValidation": {
+            "folds": 5,
+            "accuracyMean": float(cv_accuracy.mean()),
+            "accuracyStd": float(cv_accuracy.std()),
+            "rocAucMean": float(cv_auc.mean()),
+            "rocAucStd": float(cv_auc.std()),
         },
         "notRepaymentProbability": True,
         "note": (

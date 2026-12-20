@@ -5,7 +5,8 @@ export type OfflineKind =
   | "field_visit"
   | "farm"
   | "crop_cycle"
-  | "observation";
+  | "observation"
+  | "farmer_registration";
 
 export type OfflineCapture = {
   id: string;

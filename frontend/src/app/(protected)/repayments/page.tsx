@@ -476,6 +476,35 @@ export default function RepaymentsPage() {
 
       <div className="mx-auto max-w-[1500px] p-5 md:p-9">
         <AlignmentBanner context="loan" />
+        {canRecord ? (
+          <div className="mb-6 flex flex-col gap-2 rounded-2xl border border-[#e5ece8] bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-[#52645a]">
+              Create due-soon and overdue repayment reminders for linked farmers and loan staff. This does not record a payment.
+            </p>
+            <button
+              type="button"
+              className="rounded-xl bg-[#172B25] px-4 py-2 text-sm font-semibold text-white"
+              onClick={() => {
+                void (async () => {
+                  if (!organisationId) return;
+                  const supabase = createClient();
+                  const { data, error } = await supabase.rpc("create_repayment_reminders", {
+                    p_organisation_id: organisationId,
+                  });
+                  if (error) {
+                    setNoticeIsError(true);
+                    setNotice(error.message || "Unable to create repayment reminders.");
+                    return;
+                  }
+                  setNoticeIsError(false);
+                  setNotice(`${Number(data ?? 0)} repayment reminder(s) created.`);
+                })();
+              }}
+            >
+              Create repayment reminders
+            </button>
+          </div>
+        ) : null}
         <div className="mb-8 flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
           <div>
             <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.17em] text-[#84998d]">

@@ -16,7 +16,7 @@ AgriCredit Pro is a Tanzania-first lending and portfolio platform for farmers, m
 
 The original `rf_credit_risk_model_v2.pkl` file is not in this repository. The web app uses a random forest retrained from `sample_data.csv`.
 
-On a stratified holdout split of that 500-row Tanzania maize sample, the forest scored about 60% accuracy and ROC AUC 0.558. A majority-class baseline is reported by `scripts/evaluate_yield_model.py`. Those figures are experimental. The output is a high-yield class estimate, not a repayment probability, and it must not automatically approve or reject a loan.
+On a stratified holdout split of that 500-row Tanzania maize sample, the forest scored about 60% accuracy and ROC AUC 0.558. Five-fold stratified cross-validation accuracy was 61.6%. A majority-class baseline on the holdout split scored 70%. Those figures are experimental. The output is a high-yield class estimate, not a repayment probability, and it must not automatically approve or reject a loan.
 
 The older Streamlit prototype in `app.py` remains historical research code. Its earlier claims about automated approval are not part of AgriCredit Pro.
 
@@ -34,6 +34,7 @@ Authenticated workflows require a non-production Supabase project. This reposito
 - Development status: `AGRICREDIT_DEVELOPMENT_STATUS.md`
 - Release preparation: `AGRICREDIT_RELEASE.md`
 - Database migrations and tests: `supabase/README.md`
+- Hosted migration approval plan: `docs/AGRICREDIT_MIGRATION_PLAN.md`
 
 ## Release boundaries
 

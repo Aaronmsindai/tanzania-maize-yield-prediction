@@ -27,6 +27,12 @@ export default async function AuthorisedFarmsPage() {
     .select("id, full_name, farmer_code")
     .eq("organisation_id", session.organisationId)
     .order("full_name");
+  const { data: visits } = await supabase
+    .from("field_captures")
+    .select("id, kind, payload, captured_at")
+    .eq("organisation_id", session.organisationId)
+    .order("captured_at", { ascending: false })
+    .limit(20);
 
   const rows = await Promise.all(
     ((farmers ?? []) as FarmerRow[]).map(async (farmer) => {
@@ -75,6 +81,25 @@ export default async function AuthorisedFarmsPage() {
           </li>
         ))}
       </ul>
+      <section className="mt-8">
+        <h2 className="text-lg font-semibold text-[#172B25]">Field visit history</h2>
+        <p className="mt-2 text-sm text-[#718078]">
+          These notes are organisation field records. They are not farmer-owned farm records.
+        </p>
+        <ul className="mt-4 space-y-3">
+          {(visits ?? []).map((visit) => (
+            <li key={visit.id} className="rounded-2xl border bg-white p-4 text-sm">
+              {visit.kind} · {new Date(visit.captured_at).toLocaleString("en-TZ")}
+              {visit.payload && typeof visit.payload === "object" && "note" in visit.payload
+                ? ` · ${String(visit.payload.note)}`
+                : ""}
+            </li>
+          ))}
+        </ul>
+        {(visits ?? []).length === 0 ? (
+          <p className="mt-3 text-sm text-[#718078]">No field visits recorded yet.</p>
+        ) : null}
+      </section>
     </main>
   );
 }

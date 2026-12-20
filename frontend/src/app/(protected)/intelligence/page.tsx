@@ -31,6 +31,10 @@ export default async function IntelligencePage() {
     .eq("organisation_id", session.organisationId)
     .order("created_at", { ascending: false })
     .limit(20);
+  const { data: contextSources } = await supabase
+    .from("agricultural_context_sources")
+    .select("id, name, status, provider, limitations")
+    .order("name");
 
   const overdue = (loans ?? []).filter((loan) => loan.status === "OVERDUE").length;
   const canRecord = session.role === "ORG_ADMIN" || session.role === "CREDIT_OFFICER";
@@ -55,7 +59,7 @@ export default async function IntelligencePage() {
         <p className="text-sm">Loans marked overdue: {overdue}</p>
         <p className="mt-4 text-sm leading-6 text-[#52645a]">
           {status.available
-            ? `The yield model ${status.modelVersion} was trained from ${status.trainingSource} because the original model file is not in this repository. Holdout accuracy on that sample is ${(status.holdout.accuracy * 100).toFixed(1)}% and ROC AUC is ${status.holdout.rocAuc.toFixed(3)}. A majority-class baseline on the same split scored ${(status.majorityBaselineAccuracy * 100).toFixed(1)}% accuracy. ${status.holdout.note}`
+            ? `The yield model ${status.modelVersion} was trained from ${status.trainingSource} because the original model file is not in this repository. Holdout accuracy on that sample is ${(status.holdout.accuracy * 100).toFixed(1)}% and ROC AUC is ${status.holdout.rocAuc.toFixed(3)}. Five-fold stratified cross-validation accuracy is ${(status.crossValidation.accuracyMean * 100).toFixed(1)}% (±${(status.crossValidation.accuracyStd * 100).toFixed(1)}), with ROC AUC ${(status.crossValidation.rocAucMean).toFixed(3)}. A majority-class baseline on the holdout split scored ${(status.majorityBaselineAccuracy * 100).toFixed(1)}% accuracy. ${status.holdout.note}`
             : "The maize yield model is unavailable, so no yield-class probability is calculated."}
         </p>
       </div>
@@ -85,6 +89,21 @@ export default async function IntelligencePage() {
           </button>
         </form>
       ) : null}
+
+      <section className="mt-6 rounded-2xl border bg-white p-5">
+        <h2 className="text-lg font-semibold">Weather, climate, and external agricultural sources</h2>
+        <p className="mt-2 text-sm leading-6 text-[#52645a]">
+          Measured weather or climate values appear only after a source is configured.
+          Farmer-reported dates and yields stay labelled separately from model predictions.
+        </p>
+        <ul className="mt-3 space-y-2 text-sm">
+          {(contextSources ?? []).map((source) => (
+            <li key={source.id}>
+              {source.name}: {source.status} · {source.provider}. {source.limitations}
+            </li>
+          ))}
+        </ul>
+      </section>
 
       <section className="mt-6">
         <h2 className="text-lg font-semibold">Recent yield-class assessments</h2>

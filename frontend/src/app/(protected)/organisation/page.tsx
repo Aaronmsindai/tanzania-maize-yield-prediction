@@ -90,6 +90,11 @@ export default function OrganisationPage() {
   const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<Role>("CREDIT_OFFICER");
+  const [invitations, setInvitations] = useState<
+    Array<{ invitation_id: string; invited_email: string; role: string; status: string; expires_at: string }>
+  >([]);
 
   const isAdmin = role === "ORG_ADMIN";
 
@@ -169,6 +174,19 @@ export default function OrganisationPage() {
       const profileById = new Map(
         profiles.map((profile) => [profile.id, profile]),
       );
+
+      if (role === "ORG_ADMIN") {
+        const { data: invitationRows, error: invitationError } = await supabase.rpc(
+          "list_organisation_staff_invitations",
+          { p_organisation_id: organisationId },
+        );
+        if (invitationError) {
+          throw invitationError;
+        }
+        setInvitations(Array.isArray(invitationRows) ? invitationRows : []);
+      } else {
+        setInvitations([]);
+      }
 
       setMembers(
         (memberRows ?? []).map((row) => {
@@ -318,6 +336,78 @@ export default function OrganisationPage() {
           <p>{error}</p>
         </div>
       )}
+
+      {isAdmin ? (
+        <section className="rounded-2xl border border-[#E3EAE5] bg-white p-5 shadow-sm">
+          <h2 className="font-semibold text-[#172B25]">Invite organisation staff</h2>
+          <p className="mt-1 text-sm text-[#718078]">
+            The invited person must sign in with this email and accept the invitation. A farmer account cannot join as staff.
+          </p>
+          <form
+            className="mt-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_12rem_auto]"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void (async () => {
+                if (!organisationId) return;
+                setError("");
+                setNotice("");
+                const { data, error: inviteError } = await supabase.rpc(
+                  "create_organisation_staff_invitation",
+                  {
+                    p_organisation_id: organisationId,
+                    p_invited_email: inviteEmail,
+                    p_role: inviteRole,
+                    p_expires_in_hours: 72,
+                  },
+                );
+                if (inviteError) {
+                  setError(inviteError.message || "Unable to create a staff invitation.");
+                  return;
+                }
+                const token = Array.isArray(data) ? data[0]?.invitation_token : null;
+                setInviteEmail("");
+                setNotice(
+                  token
+                    ? `Invitation created. Ask the invitee to sign in and open Staff invitations. If email delivery is unavailable, share this one-time token through a secure channel: ${token}`
+                    : "Invitation created. The invitee must sign in and accept it.",
+                );
+                await loadData(true);
+              })();
+            }}
+          >
+            <input
+              type="email"
+              required
+              value={inviteEmail}
+              onChange={(event) => setInviteEmail(event.target.value)}
+              placeholder="staff@organisation.example"
+              className="rounded-xl border border-[#DCE5DF] px-3 py-2 text-sm"
+            />
+            <select
+              value={inviteRole}
+              onChange={(event) => setInviteRole(event.target.value as Role)}
+              className="rounded-xl border border-[#DCE5DF] px-3 py-2 text-sm"
+            >
+              <option value="CREDIT_OFFICER">Credit Officer</option>
+              <option value="LOAN_MANAGER">Loan Manager</option>
+              <option value="FIELD_OFFICER">Field Officer</option>
+              <option value="AUDITOR">Auditor</option>
+              <option value="ORG_ADMIN">Organisation Admin</option>
+            </select>
+            <button className="rounded-xl bg-[#172B25] px-4 py-2 text-sm font-semibold text-white">
+              Send invitation
+            </button>
+          </form>
+          <ul className="mt-4 space-y-2 text-sm">
+            {invitations.map((invitation) => (
+              <li key={invitation.invitation_id}>
+                {invitation.invited_email} · {invitation.role} · {invitation.status}
+              </li>
+            ))}
+            {invitations.length === 0 ? <li className="text-[#718078]">No staff invitations yet.</li> : null}
+          </ul>
+        </section>
+      ) : null}
 
       {notice && (
         <div

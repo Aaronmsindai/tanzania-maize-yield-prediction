@@ -89,6 +89,7 @@ export function getYieldModelStatus() {
     trainingRows: yieldModel.trainingRows,
     holdout: yieldModel.holdout,
     majorityBaselineAccuracy: evaluation.majorityBaseline.accuracy,
+    crossValidation: evaluation.crossValidation,
   };
 }
 

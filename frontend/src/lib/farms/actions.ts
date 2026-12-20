@@ -2,6 +2,47 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { sumExpenseBreakdown } from "@/lib/farms/expenses";
+
+function expenseFields(formData: FormData) {
+  return {
+    seeds: optionalNumber(formData.get("seedsCost")),
+    fertilizer: optionalNumber(formData.get("fertilizerCost")),
+    pesticide: optionalNumber(formData.get("pesticideCost")),
+    labour: optionalNumber(formData.get("labourCost")),
+    machinery: optionalNumber(formData.get("machineryCost")),
+    irrigation: optionalNumber(formData.get("irrigationCost")),
+    transport: optionalNumber(formData.get("transportCost")),
+    other: optionalNumber(formData.get("otherCost")),
+  };
+}
+
+async function saveCostBreakdown(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  cropId: string,
+  formData: FormData,
+) {
+  const costs = expenseFields(formData);
+  if (sumExpenseBreakdown(costs) === null) {
+    return;
+  }
+
+  const { error } = await supabase.rpc("save_own_crop_cost_breakdown", {
+    p_crop_id: cropId,
+    p_seeds_cost: costs.seeds,
+    p_fertilizer_cost: costs.fertilizer,
+    p_pesticide_cost: costs.pesticide,
+    p_labour_cost: costs.labour,
+    p_machinery_cost: costs.machinery,
+    p_irrigation_cost: costs.irrigation,
+    p_transport_cost: costs.transport,
+    p_other_cost: costs.other,
+  });
+
+  if (error) {
+    throw new Error("The crop was saved, but the production-cost breakdown could not be stored.");
+  }
+}
 
 function optionalNumber(value: FormDataEntryValue | null) {
   const text = String(value ?? "").trim();
@@ -110,12 +151,14 @@ export async function updateOwnFarmCrop(formData: FormData) {
     throw new Error("Unable to update this crop record.");
   }
 
+  await saveCostBreakdown(supabase, String(formData.get("cropId") ?? ""), formData);
+
   revalidatePath("/farmer/farms");
 }
 
 export async function addOwnFarmCrop(formData: FormData) {
   const supabase = await createClient();
-  const { error } = await supabase.rpc("add_own_farm_crop", {
+  const { data: cropId, error } = await supabase.rpc("add_own_farm_crop", {
     p_farm_id: String(formData.get("farmId") ?? ""),
     p_crop: String(formData.get("crop") ?? ""),
     p_season: String(formData.get("season") ?? ""),
@@ -126,9 +169,11 @@ export async function addOwnFarmCrop(formData: FormData) {
     p_production_expenses: optionalNumber(formData.get("productionExpenses")),
   });
 
-  if (error) {
+  if (error || !cropId) {
     throw new Error("Unable to save this crop record.");
   }
+
+  await saveCostBreakdown(supabase, String(cropId), formData);
 
   revalidatePath("/farmer/farms");
 }

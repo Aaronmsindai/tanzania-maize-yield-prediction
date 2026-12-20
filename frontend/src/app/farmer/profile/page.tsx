@@ -18,7 +18,7 @@ export default async function FarmerProfilePage() {
     .maybeSingle();
 
   return (
-    <AccountShell title={copy.farmerProfileTitle} links={[{ href: "/farmer", label: locale === "sw" ? "Dashibodi" : "Dashboard" }]}>
+    <AccountShell title={copy.farmerProfileTitle} links={[{ href: "/farmer", label: locale === "sw" ? "Dashibodi" : "Dashboard" }, { href: "/account/security", label: copy.accountSecurity }]}>
       <form action={updateFarmerProfile} className="grid gap-4 sm:grid-cols-2">
         <label className="text-sm">
           {copy.fullName}

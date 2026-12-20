@@ -1,6 +1,6 @@
 # AgriCredit Pro development status
 
-Last updated: 20 December 2026, 20:50 Asia/Shanghai
+Last updated: 20 December 2026, 21:45 Asia/Shanghai
 
 ## Branch
 
@@ -9,6 +9,7 @@ Last updated: 20 December 2026, 20:50 Asia/Shanghai
 - `main` was not modified
 - Hosted production Supabase was not contacted
 - The separate testing project AgriCredit Pro Testing is not connected. No testing URL or publishable key is available in this environment.
+- Changes in this session are local until GitHub push is authorised.
 
 ## Implemented
 
@@ -27,47 +28,52 @@ Last updated: 20 December 2026, 20:50 Asia/Shanghai
 - Suspended or cancelled subscriptions redirect lender pages to billing. Farmer accounts are not gated by a lender subscription.
 - Lenders can open authorised farm records only when the farmer granted farm-details consent.
 - Migration `029` adds private application-document metadata, farmer and lender document functions, and yield-assessment storage. Farmers cannot read yield assessments.
-- The original `rf_credit_risk_model_v2.pkl` is still absent. The web app uses a forest retrained from `sample_data.csv`. On a stratified holdout of that sample, accuracy is 60.0% and ROC AUC is 0.558. A majority-class baseline on the same split scored 70.0% accuracy. Those figures are experimental. The probability is a high-yield class estimate, not a repayment probability, and it does not approve a loan.
+- The original `rf_credit_risk_model_v2.pkl` is still absent. The web app uses a forest retrained from `sample_data.csv`. On a stratified holdout of that sample, accuracy is 60.0% and ROC AUC is 0.558. Five-fold stratified cross-validation accuracy is 61.6% (±6.9%) and ROC AUC is 0.589. A majority-class baseline on the holdout split scored 70.0% accuracy. Those figures are experimental. The probability is a high-yield class estimate, not a repayment probability, and it does not approve a loan.
 - Portfolio stress testing is available at `/stress-test`. Seasonal repayment alignment is available at `/seasonal`. External farmer data import is available at `/integrations`. Agricultural portfolio monitoring is available at `/monitoring`.
-- English and Kiswahili can be switched without leaving the page. Farmer farm and profile forms use translation keys. Currency formatting uses TZS.
+- English and Kiswahili can be switched without leaving the page. Farmer farm, apply, profile, and activity forms use translation keys. Currency formatting uses TZS.
 - Migrations `030` and `031` add credit-intelligence tables, organisation isolation, consent-gated crop-cycle reads, import history and monitoring snapshots.
 - Migration `032` adds idempotent farm and crop capture functions and a conflict-aware crop-cycle save.
 - Migration `033` lets a farmer update their own farm and harvest records, adds the `FIELD_OFFICER` role, and prevents auditors from recording field captures. Field officers can register farmers and create invitations. They cannot review applications, record repayments, or view invoices.
-- The Expo app covers farmer registration, sign-in, password reset, profile, farms, GPS, crop cycles, loan applications, consent-scoped lender invitations, documents, notifications, and lender review, portfolio, repayment, team and administrator billing views. Offline captures are stored per signed-in user. Signing out hides that queue from the next user and does not delete the previous user's unsynced records.
-- A local Android release APK and AAB were built earlier. The APK is signed with the Android debug certificate. It was not installed on a device or emulator. No iOS build was produced because this environment has no Xcode.
+- Migration `034` stores farmer-reported production-cost breakdowns, lets a farmer application name the farmer's own farm and crop, and notifies the linked farmer when an application is submitted or its status changes. Review comments stay out of those notices.
+- Migration `035` adds staff invitations that require the invitee's own sign-in, idempotent offline farmer registration, farmer and organisation activity history, repayment reminders, organisation notifications, and an unconfigured weather, climate, and agricultural-source catalogue. No weather observations were invented.
+- Signed-in users can change their password at `/account/security`. Invited staff accept membership at `/account/staff-invitation`.
+- The Expo app covers farmer registration, sign-in, password reset, profile, farms, GPS, crop cycles, harvest and cost recording, loan applications, consent-scoped lender invitations, documents, notifications, staff-invitation acceptance, and lender review, portfolio, repayment, team and administrator billing views. Offline captures are stored per signed-in user. Signing out hides that queue from the next user and does not delete the previous user's unsynced records.
 
 ## Verification
 
-- Fresh local install of bootstrap plus migrations `001`–`033`: succeeded.
-- SQL tests `001`–`019` on the local test database and on the fresh local install: 266 tests passed.
-- Migration `033` applied on the local upgrade database. Tests `016`–`019` passed there.
-- Frontend unit tests: 83 passed.
+- Fresh local install of bootstrap plus migrations `001`–`035`: succeeded.
+- SQL tests `001`–`021` on the local test database and on the fresh local install: 289 tests passed.
+- Migrations `034` and `035` applied on the local upgrade database. Tests `016`–`021` passed there.
+- Frontend unit tests: 85 passed.
 - Frontend TypeScript, lint, and production build: passed.
 - Mobile TypeScript and Expo Doctor: passed.
-- Android `assembleRelease` and `bundleRelease` succeeded earlier. The APK certificate is `CN=Android Debug`.
-- `/farmer/farms` redirects to login while Supabase public configuration is missing.
+- Android `assembleRelease` and `bundleRelease` succeeded after the mobile workflow changes. The APK is signed with `CN=Android Debug`. The rebuilt bundle contains the new farmer-registration, cost-breakdown, and staff-invitation strings. No emulator or device was attached.
+- `/farmer/activity`, `/account/security`, `/account/staff-invitation`, `/activity`, and `/notifications` redirect to login while Supabase public configuration is missing.
 - Authenticated browser workflows were not executed. No Supabase project credentials are available in this environment.
 - Mobile app was typechecked. It was not run on an Android emulator, iOS simulator, or physical device.
 - Document file bytes were not uploaded, because hosted storage is not configured here.
+- No iOS build was produced because this environment has no Xcode.
 
 ## Still incomplete
 
-- Live registration, consent, loan, document, farm-update, and billing workflows need the testing Supabase project URL and a publishable or anon key, provided through a secure environment rather than chat.
+- Live registration, consent, loan, document, farm-update, staff-invitation, and billing workflows need the testing Supabase project URL and a publishable or anon key, provided through a secure environment rather than chat.
 - Payment provider verification is not connected.
-- The original pickled yield model is still missing. The retrained sample model is weaker than a majority-class baseline and must stay an underwriting note.
+- The original pickled yield model is still missing. The retrained sample model remains weaker than a majority-class baseline and must stay an underwriting note.
 - Organisation renewal still depends on a verified payment recorded by a platform administrator.
 - The Android APK was not installed or exercised on a device or emulator.
 - No iOS development or release build was produced.
-- Hosted migrations `025`–`033` were not applied.
+- Hosted migrations `025`–`035` were not applied.
 - Store signing keys, an Apple Developer account, and a Google Play account are not configured.
-- Remote push notifications are not configured.
+- Remote push notifications are not configured. In-app notices and local repayment reminder records exist.
+- Email delivery for staff invitations is not configured. The administrator receives a one-time token to share through a secure channel.
 - Some older lender screens, crop names, uploaded column headers and calculated decision reasons remain in English after a language switch.
+- Weather, climate, and external agricultural feeds remain unconfigured.
 - No published private preview URL exists. Publishing was not approved.
 
 ## Required before production
 
 1. Provide the AgriCredit Pro Testing URL and publishable or anon key. Do not put a service-role key in the web or mobile app.
-2. Apply migrations `025`–`033` to that testing project only after the project is confirmed. Do not apply them to the original hosted project.
+2. Approve the exact migration plan in `docs/AGRICREDIT_MIGRATION_PLAN.md` before applying migrations `025`–`035` to that testing project only. Do not apply them to the original hosted project.
 3. Configure a payment provider secret before enabling webhooks.
 4. Re-run authenticated end-to-end workflows against the testing database.
 5. Approve any production deploy or store submission separately.

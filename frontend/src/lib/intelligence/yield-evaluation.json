@@ -13,6 +13,13 @@
     "accuracy": 0.7,
     "rocAuc": 0.5
   },
+  "crossValidation": {
+    "folds": 5,
+    "accuracyMean": 0.616,
+    "accuracyStd": 0.06945502141674134,
+    "rocAucMean": 0.5890682561944833,
+    "rocAucStd": 0.0616646215270534
+  },
   "notRepaymentProbability": true,
   "note": "Holdout metrics describe a stratified split of sample_data.csv. They are experimental, weaker than a production credit model, and they are not a repayment forecast."
 }

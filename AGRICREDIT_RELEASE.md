@@ -5,8 +5,8 @@ This document prepares web, Android, and iOS release work. It does not authorise
 ## Current readiness
 
 - Implementation branch: `cursor/agricredit-pro-implementation-23f3`.
-- Migrations `001`–`033` apply on a fresh local PostgreSQL database.
-- SQL tests `001`–`019` are the local database checks.
+- Migrations `001`–`035` apply on a fresh local PostgreSQL database.
+- SQL tests `001`–`021` are the local database checks.
 - Hosted production Supabase has not been contacted.
 - The separate testing project AgriCredit Pro Testing is not connected in this environment. Authenticated workflows cannot be verified until its public URL and publishable or anon key are provided through a secure environment, not chat.
 - The web development server can render public pages without Supabase configuration. Sign-in and protected workflows cannot run until those public keys are provided.
@@ -35,9 +35,11 @@ Local order:
 
 1. `supabase/bootstrap/local_auth_stub.sql`
 2. `supabase/bootstrap/base_lending_schema.sql`
-3. Every file in `supabase/migrations/` in filename order, currently through `20261220000033_farm_updates_and_field_officers.sql`
+3. Every file in `supabase/migrations/` in filename order, currently through `20261220000035_staff_invites_activity_and_external_sources.sql`
 
-Migration `033` lets a farmer update their own farm and harvest records, adds the `FIELD_OFFICER` role, and stops auditors from recording field captures.
+Migration `033` lets a farmer update their own farm and harvest records, adds the `FIELD_OFFICER` role, and stops auditors from recording field captures. Migration `034` stores production-cost breakdowns and farmer application notices. Migration `035` adds staff invitations, idempotent farmer registration, activity history, repayment reminders, and unconfigured agricultural context sources.
+
+Hosted apply of `025`–`035` requires approval of `docs/AGRICREDIT_MIGRATION_PLAN.md`.
 
 ## Web deployment configuration
 
@@ -68,7 +70,7 @@ Production Android signing, Google Play upload, iOS archives, and TestFlight req
 ## Remaining release steps
 
 1. Provide the testing Supabase URL and publishable or anon key through the secure environment.
-2. Apply migrations `025`–`033` to that testing project only.
+2. Apply migrations `025`–`035` to that testing project only after the migration plan is approved.
 3. Verify farmer registration, invitation consent, farm updates, loan review, disbursement, and repayment against the testing project.
 4. Test the Expo app on an Android device or emulator, then confirm iOS on macOS with Xcode.
 5. Configure billing only after a real provider and webhook secret exist.
