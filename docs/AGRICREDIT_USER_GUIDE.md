@@ -11,7 +11,7 @@ This guide describes the product as implemented. It does not replace a live walk
 5. Choose which information to share, update that choice later, or revoke the link.
 6. Submit a loan application only to a lender whose invitation was approved.
 7. Track application status. Status notices do not include lender review comments.
-8. Open notifications, mark them read, and choose which notices to receive.
+8. Open notifications, mark them read, and choose which notices to receive. Invitation notices follow the invitation preference.
 
 ## Lending staff
 

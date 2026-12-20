@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   Building2,
   Users,
@@ -95,6 +95,9 @@ export default function OrganisationPage() {
   const [invitations, setInvitations] = useState<
     Array<{ invitation_id: string; invited_email: string; role: string; status: string; expires_at: string }>
   >([]);
+  const [profileName, setProfileName] = useState("");
+  const [profileCountry, setProfileCountry] = useState("");
+  const [profileSlug, setProfileSlug] = useState("");
 
   const isAdmin = role === "ORG_ADMIN";
 
@@ -118,6 +121,20 @@ export default function OrganisationPage() {
       if (!role) {
         throw new Error("Your organisation role could not be verified.");
       }
+
+      const { data: organisationRow, error: organisationError } = await supabase
+        .from("organisations")
+        .select("name, slug, country")
+        .eq("id", organisationId)
+        .maybeSingle();
+
+      if (organisationError) {
+        throw organisationError;
+      }
+
+      setProfileName(organisationRow?.name ?? organisationName ?? "");
+      setProfileSlug(organisationRow?.slug ?? "");
+      setProfileCountry(organisationRow?.country ?? "");
 
       const { data: memberRows, error: membersError } = await supabase
         .from("organisation_members")
@@ -220,13 +237,38 @@ export default function OrganisationPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [supabase, organisationId, role]);
+  }, [supabase, organisationId, organisationName, role]);
 
   useEffect(() => {
     queueMicrotask(() => {
       void loadData();
     });
   }, [loadData]);
+
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+
+    if (!organisationId) {
+      setError("No active organisation is selected.");
+      return;
+    }
+
+    const { error: profileError } = await supabase.rpc("update_organisation_profile", {
+      p_organisation_id: organisationId,
+      p_name: profileName,
+      p_country: profileCountry,
+    });
+
+    if (profileError) {
+      setError(profileError.message || "Unable to update the organisation profile.");
+      return;
+    }
+
+    setNotice("The organisation profile was updated.");
+    await loadData(true);
+  }
 
   async function changeMemberRole(memberId: string, nextRole: Role) {
     setError("");
@@ -357,6 +399,52 @@ export default function OrganisationPage() {
           <p>{error}</p>
         </div>
       )}
+
+      <section className="rounded-2xl border border-[#E3EAE5] bg-white p-5 shadow-sm">
+        <h2 className="font-semibold text-[#172B25]">Organisation profile</h2>
+        <p className="mt-1 text-sm text-[#718078]">
+          The organisation slug stays unchanged. Only an administrator can update the name and country.
+        </p>
+        <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-3">
+          <div>
+            <dt className="text-[#718078]">Name</dt>
+            <dd className="font-semibold text-[#172B25]">{profileName || organisationName}</dd>
+          </div>
+          <div>
+            <dt className="text-[#718078]">Slug</dt>
+            <dd className="font-semibold text-[#172B25]">{profileSlug || "—"}</dd>
+          </div>
+          <div>
+            <dt className="text-[#718078]">Country</dt>
+            <dd className="font-semibold text-[#172B25]">{profileCountry || "—"}</dd>
+          </div>
+        </dl>
+        {isAdmin ? (
+          <form className="mt-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]" onSubmit={(event) => void saveProfile(event)}>
+            <input
+              value={profileName}
+              onChange={(event) => setProfileName(event.target.value)}
+              required
+              minLength={2}
+              maxLength={120}
+              aria-label="Organisation name"
+              className="rounded-xl border border-[#DCE5DF] px-3 py-2 text-sm"
+            />
+            <input
+              value={profileCountry}
+              onChange={(event) => setProfileCountry(event.target.value)}
+              required
+              minLength={2}
+              maxLength={80}
+              aria-label="Country"
+              className="rounded-xl border border-[#DCE5DF] px-3 py-2 text-sm"
+            />
+            <button className="rounded-xl bg-[#172B25] px-4 py-2 text-sm font-semibold text-white">
+              Save profile
+            </button>
+          </form>
+        ) : null}
+      </section>
 
       {isAdmin ? (
         <section className="rounded-2xl border border-[#E3EAE5] bg-white p-5 shadow-sm">

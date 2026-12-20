@@ -94,6 +94,8 @@ export function getYieldModelStatus() {
     holdoutRecall: evaluation.randomForest.recall,
     holdoutBrier: evaluation.randomForest.brier,
     modelReplaced: evaluation.modelReplacement.replaced,
+    featureImportance: evaluation.featureImportance.features,
+    featureImportanceNote: evaluation.featureImportance.note,
   };
 }
 

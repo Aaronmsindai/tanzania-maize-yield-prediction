@@ -113,6 +113,8 @@ export default async function OrganisationBillingPage() {
           <p className="mt-3 text-sm text-[#718078]">
             Requesting an invoice does not record a payment. A platform administrator
             records a verified manual payment, or a configured provider confirms it.
+            The payment provider remains unconfigured, so webhook deliveries cannot
+            mark an invoice paid.
           </p>
           <ul className="mt-4 space-y-1 text-sm text-[#52645A]">
             {plans.map((plan) => (

@@ -67,6 +67,18 @@ export default async function IntelligencePage() {
             ? `The yield model ${status.modelVersion} was trained from ${status.trainingSource} because the original model file is not in this repository. Holdout accuracy on that sample is ${(status.holdout.accuracy * 100).toFixed(1)}%, precision ${(status.holdoutPrecision * 100).toFixed(1)}%, recall ${(status.holdoutRecall * 100).toFixed(1)}%, ROC AUC ${status.holdout.rocAuc.toFixed(3)}, and Brier score ${status.holdoutBrier.toFixed(3)}. Five-fold stratified cross-validation accuracy is ${(status.crossValidation.accuracyMean * 100).toFixed(1)}% (±${(status.crossValidation.accuracyStd * 100).toFixed(1)}), with ROC AUC ${(status.crossValidation.rocAucMean).toFixed(3)}. A majority-class baseline on the holdout split scored ${(status.majorityBaselineAccuracy * 100).toFixed(1)}% accuracy. Alternative models were compared and the exported forest was not replaced. ${status.holdout.note}`
             : "The maize yield model is unavailable, so no yield-class probability is calculated."}
         </p>
+        {status.available ? (
+          <div className="mt-4 text-sm leading-6 text-[#52645a]">
+            <p>{status.featureImportanceNote}</p>
+            <ul className="mt-2 space-y-1">
+              {status.featureImportance.map((item) => (
+                <li key={item.feature}>
+                  {item.feature}: {(item.importance * 100).toFixed(1)}%
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </div>
 
       <section className="mt-6 rounded-2xl border bg-white p-5">

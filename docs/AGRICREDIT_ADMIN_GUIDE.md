@@ -2,6 +2,7 @@
 
 ## Organisation administrators
 
+- Update the organisation name and country. The slug stays unchanged.
 - Invite staff and wait for the invitee to sign in and accept.
 - Change another member's role through the organisation page. The database checks that the caller is an organisation administrator.
 - Review join requests. Staff access does not start from a silent match.

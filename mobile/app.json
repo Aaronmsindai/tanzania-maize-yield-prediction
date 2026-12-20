@@ -2,6 +2,7 @@
   "expo": {
     "name": "AgriCredit Pro",
     "slug": "agricredit-pro",
+    "scheme": "agricreditpro",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",

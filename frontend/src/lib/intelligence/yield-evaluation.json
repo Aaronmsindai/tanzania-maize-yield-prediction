@@ -81,6 +81,46 @@
     },
     "note": "Training features exclude recorded yield and production totals. A correlation is not proof of leakage, but yield columns are kept out of the feature set."
   },
+  "featureImportance": {
+    "method": "mean decrease in impurity from the holdout random forest",
+    "note": "Importance ranks features used by this experimental yield-class model. It is not a credit score and it is not a repayment factor.",
+    "features": [
+      {
+        "feature": "ReportedArea_ha_",
+        "importance": 0.20160838040563908
+      },
+      {
+        "feature": "GPS_lat",
+        "importance": 0.19489492787919765
+      },
+      {
+        "feature": "GPS_lon",
+        "importance": 0.1938914798838246
+      },
+      {
+        "feature": "L3_GID",
+        "importance": 0.1565119125891023
+      },
+      {
+        "feature": "L2_GID",
+        "importance": 0.11724822055732288
+      },
+      {
+        "feature": "AgYearStart",
+        "importance": 0.07756536850578614
+      },
+      {
+        "feature": "L1_GID",
+        "importance": 0.05827971017912739
+      }
+    ]
+  },
+  "reproducibility": {
+    "randomState": 42,
+    "holdoutShare": 0.2,
+    "crossValidationFolds": 5,
+    "command": "python3 scripts/evaluate_yield_model.py"
+  },
   "alternativeModels": {
     "logisticRegression": {
       "accuracy": 0.61,

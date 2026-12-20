@@ -13,6 +13,8 @@ describe("maize yield-class model", () => {
     expect(status.crossValidation.accuracyMean).toBeLessThan(status.majorityBaselineAccuracy);
     expect(status.holdoutRecall).toBeLessThan(0.5);
     expect(status.modelReplaced).toBe(false);
+    expect(status.featureImportance.length).toBeGreaterThan(0);
+    expect(status.featureImportanceNote).toContain("not a repayment factor");
   });
 
   it("returns a probability between 0 and 1 for a recorded field", () => {

@@ -4,10 +4,12 @@ import {
   BackHandler,
   KeyboardAvoidingView,
   Platform,
+  Linking,
   Pressable,
   SafeAreaView,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   useWindowDimensions,
@@ -145,6 +147,19 @@ export default function App() {
   const [costTransport, setCostTransport] = useState("");
   const [costOther, setCostOther] = useState("");
   const [staffInvitations, setStaffInvitations] = useState<Array<{ invitation_id: string; organisation_name: string; role: string }>>([]);
+  const [farmerPreferences, setFarmerPreferences] = useState({
+    application_updates: true,
+    repayment_reminders: true,
+    invitation_updates: true,
+  });
+  const [organisationPreferences, setOrganisationPreferences] = useState({
+    application_updates: true,
+    repayment_reminders: true,
+    subscription_notices: true,
+  });
+  const [organisationNotifications, setOrganisationNotifications] = useState<Array<{ id: string; title: string; body: string; read_at: string | null }>>([]);
+  const [orgProfileName, setOrgProfileName] = useState("");
+  const [orgProfileCountry, setOrgProfileCountry] = useState("");
 
   useEffect(() => {
     void AsyncStorage.getItem("agricredit.locale").then((stored) => {
@@ -170,6 +185,37 @@ export default function App() {
       return () => back.remove();
     }
 
+    const applyAuthUrl = async (url: string | null | undefined) => {
+      if (!url || !supabaseConfigured) return;
+      try {
+        const parsed = new URL(url);
+        const code = parsed.searchParams.get("code");
+        if (code) {
+          const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
+          if (exchangeError) setError("Unable to complete the sign-in link. Please try again.");
+          return;
+        }
+        const hash = parsed.hash.startsWith("#") ? parsed.hash.slice(1) : parsed.hash;
+        const hashParams = new URLSearchParams(hash);
+        const accessToken = hashParams.get("access_token");
+        const refreshToken = hashParams.get("refresh_token");
+        if (accessToken && refreshToken) {
+          const { error: sessionError } = await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken,
+          });
+          if (sessionError) setError("Unable to complete the sign-in link. Please try again.");
+        }
+      } catch {
+        setError("Unable to read the sign-in link. Please try again.");
+      }
+    };
+
+    void Linking.getInitialURL().then((url) => applyAuthUrl(url));
+    const linking = Linking.addEventListener("url", ({ url }) => {
+      void applyAuthUrl(url);
+    });
+
     supabase.auth.getSession().then(({ data, error: sessionError }) => {
       if (sessionError) setError("Unable to restore your session. Please sign in again.");
       setSession(data.session);
@@ -182,6 +228,7 @@ export default function App() {
 
     return () => {
       back.remove();
+      linking.remove();
       subscription.unsubscribe();
     };
   }, []);
@@ -238,7 +285,7 @@ export default function App() {
       if (farmerResult.data?.phone) setPhone(farmerResult.data.phone);
 
       if (destination === "farmer") {
-        const [farmRows, cropRows, applicationRows, loanRows, repaymentRows, invitationRows, linkRows, noteRows, farmerLinkRows] = await Promise.all([
+        const [farmRows, cropRows, applicationRows, loanRows, repaymentRows, invitationRows, linkRows, noteRows, farmerLinkRows, preferenceRows] = await Promise.all([
           supabase.from("farmer_farms").select("id, name, region, district, ward, village, size_hectares, latitude, longitude, updated_at").order("created_at", { ascending: false }),
           supabase.from("farmer_farm_crops").select("id, farm_id, crop, season, planted_on, harvested_on, yield_kg, gross_revenue, production_expenses, planting_month, expected_harvest_date, expected_sale_date, date_basis, updated_at").order("created_at", { ascending: false }),
           supabase.rpc("get_farmer_portal_applications"),
@@ -248,6 +295,7 @@ export default function App() {
           supabase.rpc("list_my_linked_farmer_records"),
           supabase.from("farmer_notifications").select("id, title, body, read_at").order("created_at", { ascending: false }),
           supabase.rpc("list_my_farmer_links"),
+          supabase.rpc("get_own_farmer_notification_preferences"),
         ]);
         setFarms((farmRows.data ?? []) as Array<Record<string, string | number | null>>);
         setCrops((cropRows.data ?? []) as Array<Record<string, string | number | null>>);
@@ -260,12 +308,20 @@ export default function App() {
         setFarmerLinks(Array.isArray(farmerLinkRows.data) ? farmerLinkRows.data : []);
         setSelectedLender((current) => current || links[0]?.organisation_id || "");
         setNotifications((noteRows.data ?? []) as Array<{ id: string; title: string; body: string; read_at: string | null }>);
+        const preferenceRow = Array.isArray(preferenceRows.data) ? preferenceRows.data[0] : null;
+        if (preferenceRow) {
+          setFarmerPreferences({
+            application_updates: preferenceRow.application_updates !== false,
+            repayment_reminders: preferenceRow.repayment_reminders !== false,
+            invitation_updates: preferenceRow.invitation_updates !== false,
+          });
+        }
         setSelectedFarmId((current) => current || String(farmRows.data?.[0]?.id ?? ""));
       }
 
       if (destination === "lender" && membership?.organisation_id) {
         const orgId = membership.organisation_id;
-        const [farmerRows, applicationRows, loanRows, scheduleRows, memberRows, entitlementRows, visitRows] = await Promise.all([
+        const [farmerRows, applicationRows, loanRows, scheduleRows, memberRows, entitlementRows, visitRows, organisationRow, organisationNoteRows, organisationPreferenceRows] = await Promise.all([
           supabase.from("farmers").select("id, farmer_code, full_name, phone, region, primary_crop, status").eq("organisation_id", orgId).limit(50),
           supabase.from("loan_applications").select("id, loan_amount, workflow_status, farmer_id, repayment_coverage, season").eq("organisation_id", orgId).limit(50),
           supabase.from("loans").select("id, principal, status, farmer_id, total_repayment").eq("organisation_id", orgId).limit(50),
@@ -273,6 +329,9 @@ export default function App() {
           supabase.from("organisation_members").select("user_id, role, status").eq("organisation_id", orgId),
           supabase.rpc("get_my_organisation_entitlements", { p_organisation_id: orgId }),
           supabase.from("field_captures").select("id, kind, captured_at, payload").eq("organisation_id", orgId).order("captured_at", { ascending: false }).limit(20),
+          supabase.from("organisations").select("name, country").eq("id", orgId).maybeSingle(),
+          supabase.from("organisation_notifications").select("id, title, body, read_at").eq("user_id", session.user.id).order("created_at", { ascending: false }).limit(20),
+          supabase.rpc("get_own_organisation_notification_preferences"),
         ]);
         setFieldVisits((visitRows.data ?? []).map((row) => ({
           id: String(row.id),
@@ -286,6 +345,17 @@ export default function App() {
         setSchedule((scheduleRows.data ?? []) as Array<Record<string, string | number | null>>);
         setMembers((memberRows.data ?? []) as Array<Record<string, string | null>>);
         setEntitlements(Array.isArray(entitlementRows.data) ? entitlementRows.data : []);
+        setOrgProfileName(organisationRow.data?.name ?? "");
+        setOrgProfileCountry(organisationRow.data?.country ?? "");
+        setOrganisationNotifications((organisationNoteRows.data ?? []) as Array<{ id: string; title: string; body: string; read_at: string | null }>);
+        const organisationPreferenceRow = Array.isArray(organisationPreferenceRows.data) ? organisationPreferenceRows.data[0] : null;
+        if (organisationPreferenceRow) {
+          setOrganisationPreferences({
+            application_updates: organisationPreferenceRow.application_updates !== false,
+            repayment_reminders: organisationPreferenceRow.repayment_reminders !== false,
+            subscription_notices: organisationPreferenceRow.subscription_notices !== false,
+          });
+        }
         if (membership.role === "ORG_ADMIN") {
           const invoiceRows = await supabase.from("billing_invoices").select("id, amount_tzs, status, due_date").eq("organisation_id", orgId);
           setInvoices((invoiceRows.data ?? []) as Array<Record<string, string | number | null>>);
@@ -365,7 +435,9 @@ export default function App() {
       setError(copy.missingConfig);
       return;
     }
-    const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim());
+    const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: "agricreditpro://reset-password",
+    });
     if (resetError) setError("Unable to send a password reset email.");
     else setNotice("If that account exists, a password reset email was sent.");
   }
@@ -1096,6 +1168,32 @@ export default function App() {
                       <Pressable style={styles.button} onPress={() => void supabase.rpc("update_own_farmer_profile", { p_full_name: fullName, p_phone: phone, p_preferred_language: locale }).then(() => setNotice("Profile saved."))}><Text style={styles.buttonText}>{copy.profile}</Text></Pressable>
                       <Pressable style={styles.secondaryButton} onPress={() => void uploadDocument(false)}><Text style={styles.secondaryButtonText}>{copy.documents}</Text></Pressable>
                       <Pressable style={styles.secondaryButton} onPress={() => void uploadDocument(true)}><Text style={styles.secondaryButtonText}>Photograph document</Text></Pressable>
+                      <Text style={styles.heading}>{copy.notificationPreferences}</Text>
+                      <View style={styles.row}>
+                        <Text style={styles.notice}>{copy.applicationNotices}</Text>
+                        <Switch value={farmerPreferences.application_updates} onValueChange={(value) => setFarmerPreferences((current) => ({ ...current, application_updates: value }))} />
+                      </View>
+                      <View style={styles.row}>
+                        <Text style={styles.notice}>{copy.repaymentNotices}</Text>
+                        <Switch value={farmerPreferences.repayment_reminders} onValueChange={(value) => setFarmerPreferences((current) => ({ ...current, repayment_reminders: value }))} />
+                      </View>
+                      <View style={styles.row}>
+                        <Text style={styles.notice}>{copy.invitationNotices}</Text>
+                        <Switch value={farmerPreferences.invitation_updates} onValueChange={(value) => setFarmerPreferences((current) => ({ ...current, invitation_updates: value }))} />
+                      </View>
+                      <Pressable
+                        style={styles.secondaryButton}
+                        onPress={() => void supabase.rpc("save_own_farmer_notification_preferences", {
+                          p_application_updates: farmerPreferences.application_updates,
+                          p_repayment_reminders: farmerPreferences.repayment_reminders,
+                          p_invitation_updates: farmerPreferences.invitation_updates,
+                        }).then(({ error: preferenceError }) => {
+                          if (preferenceError) setError("Unable to save notification preferences.");
+                          else setNotice("Notification preferences saved.");
+                        })}
+                      >
+                        <Text style={styles.secondaryButtonText}>{copy.savePreferences}</Text>
+                      </Pressable>
                       {notifications.map((item) => (
                         <View key={item.id}>
                           <Text style={styles.notice}>{item.title}: {item.body}</Text>
@@ -1211,6 +1309,69 @@ export default function App() {
                       <Text style={styles.heading}>{copy.visitHistory}</Text>
                       {fieldVisits.map((visit) => (
                         <Text key={String(visit.id)} style={styles.notice}>{String(visit.kind)} · {String(visit.captured_at)} · {String(visit.note ?? "")}</Text>
+                      ))}
+                      <Text style={styles.heading}>{copy.organisationProfile}</Text>
+                      <Text style={styles.notice}>{orgProfileName} · {orgProfileCountry}</Text>
+                      {role === "ORG_ADMIN" ? (
+                        <>
+                          <Field label={copy.organisationName} value={orgProfileName} onChange={setOrgProfileName} />
+                          <Field label={copy.country} value={orgProfileCountry} onChange={setOrgProfileCountry} />
+                          <Pressable
+                            style={styles.secondaryButton}
+                            onPress={() => void supabase.rpc("update_organisation_profile", {
+                              p_organisation_id: organisationId,
+                              p_name: orgProfileName,
+                              p_country: orgProfileCountry,
+                            }).then(({ error: profileError }) => {
+                              if (profileError) setError(profileError.message);
+                              else {
+                                setNotice("Organisation profile saved.");
+                                void loadWorkspace();
+                              }
+                            })}
+                          >
+                            <Text style={styles.secondaryButtonText}>{copy.saveProfile}</Text>
+                          </Pressable>
+                        </>
+                      ) : null}
+                      <Text style={styles.heading}>{copy.notificationPreferences}</Text>
+                      <View style={styles.row}>
+                        <Text style={styles.notice}>{copy.applicationNotices}</Text>
+                        <Switch value={organisationPreferences.application_updates} onValueChange={(value) => setOrganisationPreferences((current) => ({ ...current, application_updates: value }))} />
+                      </View>
+                      <View style={styles.row}>
+                        <Text style={styles.notice}>{copy.repaymentNotices}</Text>
+                        <Switch value={organisationPreferences.repayment_reminders} onValueChange={(value) => setOrganisationPreferences((current) => ({ ...current, repayment_reminders: value }))} />
+                      </View>
+                      <View style={styles.row}>
+                        <Text style={styles.notice}>{copy.subscriptionNotices}</Text>
+                        <Switch value={organisationPreferences.subscription_notices} onValueChange={(value) => setOrganisationPreferences((current) => ({ ...current, subscription_notices: value }))} />
+                      </View>
+                      <Pressable
+                        style={styles.secondaryButton}
+                        onPress={() => void supabase.rpc("save_own_organisation_notification_preferences", {
+                          p_application_updates: organisationPreferences.application_updates,
+                          p_repayment_reminders: organisationPreferences.repayment_reminders,
+                          p_subscription_notices: organisationPreferences.subscription_notices,
+                        }).then(({ error: preferenceError }) => {
+                          if (preferenceError) setError("Unable to save notification preferences.");
+                          else setNotice("Notification preferences saved.");
+                        })}
+                      >
+                        <Text style={styles.secondaryButtonText}>{copy.savePreferences}</Text>
+                      </Pressable>
+                      {organisationNotifications.map((item) => (
+                        <View key={item.id}>
+                          <Text style={styles.notice}>{item.title}: {item.body}</Text>
+                          {!item.read_at ? (
+                            <Pressable
+                              style={styles.secondaryButton}
+                              onPress={() => void supabase.rpc("mark_organisation_notification_read", { p_notification_id: item.id }).then(() => loadWorkspace())}
+                            >
+                              <Text style={styles.secondaryButtonText}>{copy.markRead}</Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
                       ))}
                       <Text style={styles.heading}>{copy.team}</Text>
                       {members.map((member) => <Text key={String(member.user_id)} style={styles.notice}>{String(member.role)} · {String(member.status)}</Text>)}

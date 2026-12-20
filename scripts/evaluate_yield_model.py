@@ -30,7 +30,13 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from export_yield_model import FEATURES, TARGET_SOURCE, build_model
+from export_yield_model import (
+    CATEGORICAL_FEATURES,
+    FEATURES,
+    NUMERIC_FEATURES,
+    TARGET_SOURCE,
+    build_model,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_FILE = ROOT / "sample_data.csv"
@@ -163,6 +169,15 @@ def main() -> None:
         }
 
     forest_metrics = metric_block(test_y, forest_prediction, forest_probability)
+    importance_names = NUMERIC_FEATURES + CATEGORICAL_FEATURES
+    feature_importance = [
+        {"feature": name, "importance": float(value)}
+        for name, value in zip(
+            importance_names,
+            forest.named_steps["classifier"].feature_importances_,
+        )
+    ]
+    feature_importance.sort(key=lambda item: item["importance"], reverse=True)
     majority_accuracy = float(accuracy_score(test_y, majority_prediction))
     better_than_baseline = [
         name
@@ -206,6 +221,20 @@ def main() -> None:
                 "Training features exclude recorded yield and production totals. "
                 "A correlation is not proof of leakage, but yield columns are kept out of the feature set."
             ),
+        },
+        "featureImportance": {
+            "method": "mean decrease in impurity from the holdout random forest",
+            "note": (
+                "Importance ranks features used by this experimental yield-class model. "
+                "It is not a credit score and it is not a repayment factor."
+            ),
+            "features": feature_importance,
+        },
+        "reproducibility": {
+            "randomState": 42,
+            "holdoutShare": 0.2,
+            "crossValidationFolds": 5,
+            "command": "python3 scripts/evaluate_yield_model.py",
         },
         "alternativeModels": alternatives,
         "modelReplacement": {

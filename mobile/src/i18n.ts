@@ -68,6 +68,16 @@ const en = {
   transportCost: "Transport and storage",
   otherCost: "Other production costs",
   markRead: "Mark as read",
+  notificationPreferences: "Notification preferences",
+  applicationNotices: "Application updates",
+  repaymentNotices: "Repayment reminders",
+  invitationNotices: "Invitation updates",
+  subscriptionNotices: "Subscription notices",
+  savePreferences: "Save preferences",
+  organisationProfile: "Organisation profile",
+  organisationName: "Organisation name",
+  country: "Country",
+  saveProfile: "Save profile",
 };
 
 const sw: typeof en = {
@@ -138,6 +148,16 @@ const sw: typeof en = {
   transportCost: "Usafiri na uhifadhi",
   otherCost: "Gharama nyingine za uzalishaji",
   markRead: "Weka kuwa imesomwa",
+  notificationPreferences: "Mapendeleo ya arifa",
+  applicationNotices: "Taarifa za maombi",
+  repaymentNotices: "Vikumbusho vya marejesho",
+  invitationNotices: "Taarifa za mialiko",
+  subscriptionNotices: "Taarifa za usajili",
+  savePreferences: "Hifadhi mapendeleo",
+  organisationProfile: "Wasifu wa shirika",
+  organisationName: "Jina la shirika",
+  country: "Nchi",
+  saveProfile: "Hifadhi wasifu",
 };
 
 export function copyFor(locale: Locale) {
