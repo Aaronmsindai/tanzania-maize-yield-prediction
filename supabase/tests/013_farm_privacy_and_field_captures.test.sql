@@ -165,7 +165,7 @@ SELECT extensions.throws_ok(
         NOW()
     ) $$,
     '42501',
-    'An active organisation membership is required.',
+    'You are not authorised to record a field capture.',
     'A farmer cannot record a lender field capture'
 );
 

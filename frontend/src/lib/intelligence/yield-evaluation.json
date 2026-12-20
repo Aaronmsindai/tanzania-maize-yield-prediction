@@ -1,0 +1,18 @@
+{
+  "modelVersion": "rf-high-yield-sample-v2",
+  "trainingSource": "sample_data.csv",
+  "rows": 500,
+  "missingYieldRows": 0,
+  "highYieldShare": 0.302,
+  "holdoutRows": 100,
+  "randomForest": {
+    "accuracy": 0.6,
+    "rocAuc": 0.5576190476190477
+  },
+  "majorityBaseline": {
+    "accuracy": 0.7,
+    "rocAuc": 0.5
+  },
+  "notRepaymentProbability": true,
+  "note": "Holdout metrics describe a stratified split of sample_data.csv. They are experimental, weaker than a production credit model, and they are not a repayment forecast."
+}

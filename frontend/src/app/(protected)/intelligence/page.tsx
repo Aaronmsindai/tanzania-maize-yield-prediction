@@ -55,7 +55,7 @@ export default async function IntelligencePage() {
         <p className="text-sm">Loans marked overdue: {overdue}</p>
         <p className="mt-4 text-sm leading-6 text-[#52645a]">
           {status.available
-            ? `The yield model ${status.modelVersion} was trained from ${status.trainingSource} because the original model file is not in this repository. Holdout accuracy on that sample is ${(status.holdout.accuracy * 100).toFixed(1)}% and ROC AUC is ${status.holdout.rocAuc.toFixed(3)}. ${status.holdout.note}`
+            ? `The yield model ${status.modelVersion} was trained from ${status.trainingSource} because the original model file is not in this repository. Holdout accuracy on that sample is ${(status.holdout.accuracy * 100).toFixed(1)}% and ROC AUC is ${status.holdout.rocAuc.toFixed(3)}. A majority-class baseline on the same split scored ${(status.majorityBaselineAccuracy * 100).toFixed(1)}% accuracy. ${status.holdout.note}`
             : "The maize yield model is unavailable, so no yield-class probability is calculated."}
         </p>
       </div>

@@ -114,7 +114,8 @@ export default function FarmersPage() {
   const canManageFarmers =
     role === "ORG_ADMIN" ||
     role === "CREDIT_OFFICER" ||
-    role === "LOAN_MANAGER";
+    role === "LOAN_MANAGER" ||
+    role === "FIELD_OFFICER";
   const canVerifyFarmers =
     role === "ORG_ADMIN" || role === "CREDIT_OFFICER";
 

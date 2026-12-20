@@ -1,6 +1,12 @@
 import { Suspense } from "react";
 import AccountShell from "@/components/auth/account-shell";
-import { addOwnFarmCrop, registerOwnFarm, saveOwnCropCycle } from "@/lib/farms/actions";
+import {
+  addOwnFarmCrop,
+  registerOwnFarm,
+  saveOwnCropCycle,
+  updateOwnFarm,
+  updateOwnFarmCrop,
+} from "@/lib/farms/actions";
 import { DEFAULT_CROPS } from "@/lib/crops/catalogue";
 import { createClient } from "@/lib/supabase/server";
 import { getRequestLocale } from "@/lib/i18n/locale";
@@ -24,7 +30,7 @@ async function FarmerFarmsContent() {
     .order("created_at", { ascending: false });
   const { data: crops } = await supabase
     .from("farmer_farm_crops")
-    .select("id, farm_id, crop, season, yield_kg, gross_revenue, production_expenses")
+    .select("id, farm_id, crop, season, planted_on, harvested_on, yield_kg, gross_revenue, production_expenses")
     .order("created_at", { ascending: false });
 
   return (
@@ -32,26 +38,22 @@ async function FarmerFarmsContent() {
       title={copy.farmerFarmsTitle}
       links={[
         { href: "/farmer", label: locale === "sw" ? "Dashibodi" : "Dashboard" },
-        { href: "/farmer/profile", label: locale === "sw" ? "Wasifu" : "Profile" },
+        { href: "/farmer/profile", label: copy.farmerProfile },
       ]}
     >
-      <p className="mb-6 text-sm leading-6 text-[#52645A]">
-        {locale === "sw"
-          ? "Rekodi mashamba, GPS, mazao, misimu, mavuno, mapato na gharama. Tarehe za msimu hubaki makadirio hadi zithibitishwe. Rekodi hizi zinabaki kwenye akaunti yako hadi utoe idhini ya maelezo ya shamba."
-          : "Record farms, GPS coordinates, crops, seasons, yield, revenue, and production expenses. Seasonal dates stay estimated until they are confirmed. These records stay on your farmer account until you grant farm-details consent to a lender."}
-      </p>
+      <p className="mb-6 text-sm leading-6 text-[#52645A]">{copy.farmsIntro}</p>
 
       <form action={registerOwnFarm} className="grid gap-3 md:grid-cols-2">
-        <input name="name" required placeholder="Farm name" className="rounded-xl border px-3 py-2 text-sm" />
-        <input name="sizeHectares" placeholder="Size in hectares" className="rounded-xl border px-3 py-2 text-sm" />
-        <input name="region" placeholder="Region" className="rounded-xl border px-3 py-2 text-sm" />
-        <input name="district" placeholder="District" className="rounded-xl border px-3 py-2 text-sm" />
-        <input name="ward" placeholder={locale === "sw" ? "Kata" : "Ward"} className="rounded-xl border px-3 py-2 text-sm" />
-        <input name="village" placeholder={locale === "sw" ? "Kijiji" : "Village"} className="rounded-xl border px-3 py-2 text-sm" />
-        <input name="latitude" placeholder="Latitude" className="rounded-xl border px-3 py-2 text-sm" />
-        <input name="longitude" placeholder="Longitude" className="rounded-xl border px-3 py-2 text-sm" />
+        <input name="name" required placeholder={copy.farmName} className="rounded-xl border px-3 py-2 text-sm" />
+        <input name="sizeHectares" placeholder={copy.farmSize} className="rounded-xl border px-3 py-2 text-sm" />
+        <input name="region" placeholder={copy.region} className="rounded-xl border px-3 py-2 text-sm" />
+        <input name="district" placeholder={copy.district} className="rounded-xl border px-3 py-2 text-sm" />
+        <input name="ward" placeholder={copy.ward} className="rounded-xl border px-3 py-2 text-sm" />
+        <input name="village" placeholder={copy.village} className="rounded-xl border px-3 py-2 text-sm" />
+        <input name="latitude" placeholder={copy.latitude} className="rounded-xl border px-3 py-2 text-sm" />
+        <input name="longitude" placeholder={copy.longitude} className="rounded-xl border px-3 py-2 text-sm" />
         <button className="rounded-xl bg-[#172B25] px-4 py-2 text-sm font-semibold text-white md:col-span-2">
-          Register farm
+          {copy.registerFarm}
         </button>
       </form>
 
@@ -63,10 +65,24 @@ async function FarmerFarmsContent() {
             <li key={farm.id} className="rounded-2xl bg-[#F6F8F7] p-4">
               <p className="font-semibold">{farm.name}</p>
               <p className="mt-1 text-sm text-[#52645A]">
-                {[farm.village, farm.ward, farm.district, farm.region].filter(Boolean).join(", ") || "Location not recorded"}
+                {[farm.village, farm.ward, farm.district, farm.region].filter(Boolean).join(", ") || copy.locationMissing}
                 {farm.size_hectares ? ` · ${farm.size_hectares} ha` : ""}
                 {farm.latitude && farm.longitude ? ` · ${farm.latitude}, ${farm.longitude}` : ""}
               </p>
+              <form action={updateOwnFarm} className="mt-3 grid gap-2 md:grid-cols-2">
+                <input type="hidden" name="farmId" value={farm.id} />
+                <input name="name" required defaultValue={farm.name} placeholder={copy.farmName} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="sizeHectares" defaultValue={farm.size_hectares ?? ""} placeholder={copy.farmSize} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="region" defaultValue={farm.region ?? ""} placeholder={copy.region} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="district" defaultValue={farm.district ?? ""} placeholder={copy.district} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="ward" defaultValue={farm.ward ?? ""} placeholder={copy.ward} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="village" defaultValue={farm.village ?? ""} placeholder={copy.village} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="latitude" defaultValue={farm.latitude ?? ""} placeholder={copy.latitude} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="longitude" defaultValue={farm.longitude ?? ""} placeholder={copy.longitude} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <button className="rounded-xl border border-[#172B25] px-4 py-2 text-sm font-semibold md:col-span-2">
+                  {copy.updateFarm}
+                </button>
+              </form>
               <ul className="mt-3 space-y-2 text-sm">
                 {farmCrops.map((crop) => {
                   const net =
@@ -77,12 +93,28 @@ async function FarmerFarmsContent() {
                   return (
                     <li key={crop.id}>
                       {crop.crop} · {crop.season}
+                      {crop.harvested_on ? ` · ${crop.harvested_on}` : ""}
                       {crop.yield_kg !== null ? ` · ${crop.yield_kg} kg` : ""}
-                      {net !== null ? ` · net income TZS ${net.toLocaleString("en-TZ")}` : " · net income not calculated"}
+                      {net !== null ? ` · TZS ${net.toLocaleString("en-TZ")}` : ` · ${copy.netIncomeMissing}`}
                     </li>
                   );
                 })}
               </ul>
+              {farmCrops.map((crop) => (
+                <form key={`harvest-${crop.id}`} action={updateOwnFarmCrop} className="mt-3 grid gap-2 md:grid-cols-2">
+                  <input type="hidden" name="cropId" value={crop.id} />
+                  <input type="hidden" name="crop" value={crop.crop} />
+                  <input type="hidden" name="season" value={crop.season} />
+                  <input name="plantedOn" type="date" defaultValue={crop.planted_on ?? ""} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                  <input name="harvestedOn" type="date" defaultValue={crop.harvested_on ?? ""} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                  <input name="yieldKg" defaultValue={crop.yield_kg ?? ""} placeholder={copy.yieldKg} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                  <input name="grossRevenue" defaultValue={crop.gross_revenue ?? ""} placeholder={copy.grossRevenue} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                  <input name="productionExpenses" defaultValue={crop.production_expenses ?? ""} placeholder={copy.productionExpenses} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                  <button className="rounded-xl border px-4 py-2 text-sm font-semibold md:col-span-2">
+                    {copy.updateHarvest}
+                  </button>
+                </form>
+              ))}
               {farmCrops.map((crop) => (
                 <form key={`cycle-${crop.id}`} action={saveOwnCropCycle} className="mt-3 grid gap-2 md:grid-cols-2">
                   <input type="hidden" name="cropId" value={crop.id} />
@@ -100,20 +132,20 @@ async function FarmerFarmsContent() {
               <form action={addOwnFarmCrop} className="mt-4 grid gap-2 md:grid-cols-2">
                 <input type="hidden" name="farmId" value={farm.id} />
                 <select name="crop" required className="rounded-xl border bg-white px-3 py-2 text-sm">
-                  <option value="">Crop</option>
+                  <option value="">{copy.crop}</option>
                   {DEFAULT_CROPS.map((cropName) => (
                     <option key={cropName} value={cropName}>{cropName}</option>
                   ))}
                   <option value="Other">Other</option>
                 </select>
-                <input name="season" required placeholder="Season" className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="season" required placeholder={copy.season} className="rounded-xl border bg-white px-3 py-2 text-sm" />
                 <input name="plantedOn" type="date" className="rounded-xl border bg-white px-3 py-2 text-sm" />
                 <input name="harvestedOn" type="date" className="rounded-xl border bg-white px-3 py-2 text-sm" />
-                <input name="yieldKg" placeholder="Yield kg" className="rounded-xl border bg-white px-3 py-2 text-sm" />
-                <input name="grossRevenue" placeholder="Gross revenue" className="rounded-xl border bg-white px-3 py-2 text-sm" />
-                <input name="productionExpenses" placeholder="Production expenses" className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="yieldKg" placeholder={copy.yieldKg} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="grossRevenue" placeholder={copy.grossRevenue} className="rounded-xl border bg-white px-3 py-2 text-sm" />
+                <input name="productionExpenses" placeholder={copy.productionExpenses} className="rounded-xl border bg-white px-3 py-2 text-sm" />
                 <button className="rounded-xl border border-[#172B25] px-4 py-2 text-sm font-semibold">
-                  Add crop record
+                  {copy.addCropRecord}
                 </button>
               </form>
             </li>
@@ -121,7 +153,7 @@ async function FarmerFarmsContent() {
         })}
       </ul>
       {(farms ?? []).length === 0 && (
-        <p className="mt-6 text-sm text-[#718078]">No farms registered yet.</p>
+        <p className="mt-6 text-sm text-[#718078]">{copy.noFarms}</p>
       )}
     </AccountShell>
   );

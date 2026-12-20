@@ -1,5 +1,6 @@
 import "server-only";
 import model from "./yield-model.json";
+import evaluation from "./yield-evaluation.json";
 
 export type YieldAssessmentInput = {
   AgYearStart: number | null;
@@ -87,6 +88,7 @@ export function getYieldModelStatus() {
     targetDefinition: yieldModel.targetDefinition,
     trainingRows: yieldModel.trainingRows,
     holdout: yieldModel.holdout,
+    majorityBaselineAccuracy: evaluation.majorityBaseline.accuracy,
   };
 }
 

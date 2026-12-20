@@ -19,6 +19,7 @@ type Role =
   | "ORG_ADMIN"
   | "CREDIT_OFFICER"
   | "LOAN_MANAGER"
+  | "FIELD_OFFICER"
   | "AUDITOR";
 
 type Profile = {
@@ -52,6 +53,7 @@ const roleLabels: Record<Role, string> = {
   ORG_ADMIN: "Organisation Admin",
   CREDIT_OFFICER: "Credit Officer",
   LOAN_MANAGER: "Loan Manager",
+  FIELD_OFFICER: "Field Officer",
   AUDITOR: "Auditor",
 };
 
@@ -446,6 +448,7 @@ export default function OrganisationPage() {
                     >
                       <option value="CREDIT_OFFICER">Credit Officer</option>
                       <option value="LOAN_MANAGER">Loan Manager</option>
+                      <option value="FIELD_OFFICER">Field Officer</option>
                       <option value="AUDITOR">Auditor</option>
                     </select>
 

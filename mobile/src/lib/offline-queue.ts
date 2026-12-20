@@ -17,13 +17,18 @@ export type OfflineCapture = {
   attempts: number;
 };
 
-const STORAGE_KEY = "agricredit.offline.captures";
+const LEGACY_STORAGE_KEY = "agricredit.offline.captures";
 const memoryQueue: OfflineCapture[] = [];
+let activeOwnerId: string | null = null;
+
+function storageKey(ownerId: string | null) {
+  return ownerId ? `${LEGACY_STORAGE_KEY}.${ownerId}` : `${LEGACY_STORAGE_KEY}.signed-out`;
+}
 
 async function persist(queue: OfflineCapture[]) {
   memoryQueue.length = 0;
   memoryQueue.push(...queue);
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(queue));
+  await AsyncStorage.setItem(storageKey(activeOwnerId), JSON.stringify(queue));
 }
 
 function normalise(item: OfflineCapture): OfflineCapture {
@@ -34,8 +39,37 @@ function normalise(item: OfflineCapture): OfflineCapture {
   };
 }
 
+export async function bindOfflineQueueOwner(ownerId: string | null) {
+  activeOwnerId = ownerId;
+  memoryQueue.length = 0;
+
+  if (!ownerId) {
+    return listOfflineCaptures();
+  }
+
+  const owned = await AsyncStorage.getItem(storageKey(ownerId));
+  if (owned) {
+    memoryQueue.push(...(JSON.parse(owned) as OfflineCapture[]).map(normalise));
+    return listOfflineCaptures();
+  }
+
+  const legacy = await AsyncStorage.getItem(LEGACY_STORAGE_KEY);
+  if (legacy) {
+    const migrated = (JSON.parse(legacy) as OfflineCapture[]).map(normalise);
+    await persist(migrated);
+    await AsyncStorage.removeItem(LEGACY_STORAGE_KEY);
+  }
+
+  return listOfflineCaptures();
+}
+
 export async function loadOfflineCaptures() {
-  const stored = await AsyncStorage.getItem(STORAGE_KEY);
+  if (!activeOwnerId) {
+    memoryQueue.length = 0;
+    return listOfflineCaptures();
+  }
+
+  const stored = await AsyncStorage.getItem(storageKey(activeOwnerId));
   const parsed = stored ? (JSON.parse(stored) as OfflineCapture[]) : [];
   memoryQueue.length = 0;
   memoryQueue.push(...parsed.map(normalise));
@@ -45,6 +79,9 @@ export async function loadOfflineCaptures() {
 export async function enqueueOfflineCapture(
   item: Omit<OfflineCapture, "status" | "attempts">,
 ) {
+  if (!activeOwnerId) {
+    throw new Error("Sign in before saving an offline record.");
+  }
   await loadOfflineCaptures();
   if (memoryQueue.some((existing) => existing.id === item.id)) {
     return memoryQueue.length;

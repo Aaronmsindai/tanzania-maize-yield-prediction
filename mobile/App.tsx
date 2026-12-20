@@ -23,14 +23,14 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase, supabaseConfigured } from "./src/lib/supabase";
 import { resolveMobileAccountDestination } from "./src/lib/account-routing";
 import {
+  canRecordFieldVisits,
   canRecordRepayments,
-  canRegisterFarmers,
   canReviewApplications,
 } from "./src/lib/permissions";
 import {
+  bindOfflineQueueOwner,
   enqueueOfflineCapture,
   listOfflineCaptures,
-  loadOfflineCaptures,
   retryFailedCaptures,
   syncOfflineCaptures,
 } from "./src/lib/offline-queue";
@@ -125,7 +125,7 @@ export default function App() {
     void AsyncStorage.getItem("agricredit.locale").then((stored) => {
       if (stored === "sw" || stored === "en") setLocale(stored);
     });
-    void loadOfflineCaptures().then((items) => setQueueCount(items.length));
+    void bindOfflineQueueOwner(null).then((items) => setQueueCount(items.length));
 
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
       if (workspace === "farmer" && farmerTab !== "home") {
@@ -165,8 +165,10 @@ export default function App() {
     if (!session) {
       setWorkspace("login");
       setRole(null);
+      void bindOfflineQueueOwner(null).then((items) => setQueueCount(items.length));
       return;
     }
+    void bindOfflineQueueOwner(session.user.id).then((items) => setQueueCount(items.length));
     void loadWorkspace();
   }, [session]);
 
@@ -209,7 +211,7 @@ export default function App() {
       if (destination === "farmer") {
         const [farmRows, cropRows, applicationRows, loanRows, repaymentRows, invitationRows, linkRows, noteRows] = await Promise.all([
           supabase.from("farmer_farms").select("id, name, region, district, ward, village, size_hectares, latitude, longitude, updated_at").order("created_at", { ascending: false }),
-          supabase.from("farmer_farm_crops").select("id, farm_id, crop, season, planting_month, expected_harvest_date, expected_sale_date, date_basis, updated_at").order("created_at", { ascending: false }),
+          supabase.from("farmer_farm_crops").select("id, farm_id, crop, season, planted_on, harvested_on, yield_kg, gross_revenue, production_expenses, planting_month, expected_harvest_date, expected_sale_date, date_basis, updated_at").order("created_at", { ascending: false }),
           supabase.rpc("get_farmer_portal_applications"),
           supabase.rpc("get_farmer_portal_loans"),
           supabase.rpc("get_farmer_portal_repayments"),
@@ -331,6 +333,8 @@ export default function App() {
   }
 
   async function handleSignOut() {
+    await bindOfflineQueueOwner(null);
+    setQueueCount(0);
     await supabase.auth.signOut();
   }
 
@@ -391,6 +395,30 @@ export default function App() {
     }
     setFarmName("");
     await loadWorkspace();
+  }
+
+  async function updateSelectedFarm() {
+    if (!selectedFarmId) {
+      setError("Select a farm before updating it.");
+      return;
+    }
+    const [latitude, longitude] = gps.split(",").map((part) => part.trim());
+    const { error: updateError } = await supabase.rpc("update_own_farm", {
+      p_farm_id: selectedFarmId,
+      p_name: farmName.trim(),
+      p_region: region.trim() || null,
+      p_district: district.trim() || null,
+      p_village: village.trim() || null,
+      p_size_hectares: sizeHa.trim() ? Number(sizeHa) : null,
+      p_latitude: latitude ? Number(latitude) : null,
+      p_longitude: longitude ? Number(longitude) : null,
+      p_ward: ward.trim() || null,
+    });
+    if (updateError) setError("Unable to update this farm. The previous record was kept.");
+    else {
+      setNotice("Farm updated.");
+      await loadWorkspace();
+    }
   }
 
   async function saveCropCycle() {
@@ -727,13 +755,26 @@ export default function App() {
                   {farmerTab === "farms" ? (
                     <>
                       {farms.map((farm) => (
-                        <Pressable key={String(farm.id)} style={styles.secondaryButton} onPress={() => setSelectedFarmId(String(farm.id))}>
+                        <Pressable
+                          key={String(farm.id)}
+                          style={styles.secondaryButton}
+                          onPress={() => {
+                            setSelectedFarmId(String(farm.id));
+                            setFarmName(String(farm.name ?? ""));
+                            setRegion(String(farm.region ?? ""));
+                            setDistrict(String(farm.district ?? ""));
+                            setWard(String(farm.ward ?? ""));
+                            setVillage(String(farm.village ?? ""));
+                            setSizeHa(farm.size_hectares == null ? "" : String(farm.size_hectares));
+                            setGps(farm.latitude && farm.longitude ? `${farm.latitude}, ${farm.longitude}` : "");
+                          }}
+                        >
                           <Text style={styles.secondaryButtonText}>{selectedFarmId === String(farm.id) ? "Selected: " : ""}{String(farm.name)} · {String(farm.region ?? "")}</Text>
                         </Pressable>
                       ))}
                       {crops.map((crop) => (
                         <Text key={String(crop.id)} style={styles.notice}>
-                          {String(crop.crop)} · harvest {String(crop.expected_harvest_date ?? "not recorded")} · sale {String(crop.expected_sale_date ?? "not recorded")} · {String(crop.date_basis ?? "ESTIMATED")}
+                          {String(crop.crop)} · {String(crop.season ?? "")} · harvest {String(crop.harvested_on ?? crop.expected_harvest_date ?? "not recorded")} · yield {String(crop.yield_kg ?? "not recorded")} · sale {String(crop.expected_sale_date ?? "not recorded")} · {String(crop.date_basis ?? "ESTIMATED")}
                         </Text>
                       ))}
                       <Field label="Farm name" value={farmName} onChange={setFarmName} />
@@ -745,6 +786,9 @@ export default function App() {
                       <Field label="GPS" value={gps} onChange={setGps} />
                       <Pressable style={styles.secondaryButton} onPress={() => void captureGps()}><Text style={styles.secondaryButtonText}>{copy.captureGps}</Text></Pressable>
                       <Pressable style={styles.button} onPress={() => void saveFarm()}><Text style={styles.buttonText}>{copy.save}</Text></Pressable>
+                      {selectedFarmId ? (
+                        <Pressable style={styles.secondaryButton} onPress={() => void updateSelectedFarm()}><Text style={styles.secondaryButtonText}>Update selected farm</Text></Pressable>
+                      ) : null}
                       <Field label="Crop" value={cropName} onChange={setCropName} />
                       <Field label="Season" value={season} onChange={setSeason} />
                       <Field label="Planting month" value={plantingMonth} onChange={setPlantingMonth} />
@@ -863,11 +907,15 @@ export default function App() {
                   ) : null}
                   {lenderTab === "more" ? (
                     <>
-                      <Text style={styles.notice}>{canRegisterFarmers(role) ? "You can capture field visits." : "Your role can view records."}</Text>
+                      <Text style={styles.notice}>{canRecordFieldVisits(role) ? "You can capture field visits." : "Your role can view records."}</Text>
+                      {canRecordFieldVisits(role) ? (
+                        <>
                       <Field label="Field observation" value={visitNote} onChange={setVisitNote} />
                       <Field label="GPS" value={gps} onChange={setGps} />
                       <Pressable style={styles.secondaryButton} onPress={() => void captureGps()}><Text style={styles.secondaryButtonText}>{copy.captureGps}</Text></Pressable>
                       <Pressable style={styles.button} onPress={() => void enqueueOfflineCapture({ id: `visit-${Date.now()}`, kind: "field_visit", payload: { note: visitNote, gps }, createdAt: new Date().toISOString() }).then(() => { setVisitNote(""); setQueueCount(listOfflineCaptures().length); setNotice(copy.queued); })}><Text style={styles.buttonText}>Save offline visit</Text></Pressable>
+                        </>
+                      ) : null}
                       <Pressable style={styles.secondaryButton} onPress={() => void syncQueue()}><Text style={styles.secondaryButtonText}>{copy.sync}</Text></Pressable>
                       <Text style={styles.heading}>{copy.team}</Text>
                       {members.map((member) => <Text key={String(member.user_id)} style={styles.notice}>{String(member.role)} · {String(member.status)}</Text>)}
