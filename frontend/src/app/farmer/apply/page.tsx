@@ -2,6 +2,7 @@ import AccountShell from "@/components/auth/account-shell";
 import { submitOwnLoanApplication } from "@/lib/applications/farmer-actions";
 import { calculateLoanAssessment } from "@/lib/financial/loan-calculations";
 import { createClient } from "@/lib/supabase/server";
+import AlignmentBanner from "@/components/seasonal/alignment-banner";
 
 type LinkedRecord = {
   organisation_id: string;
@@ -31,6 +32,7 @@ export default async function FarmerApplyPage() {
         { href: "/farmer/loans", label: "Loans" },
       ]}
     >
+      <AlignmentBanner context="farmer" />
       <p className="mb-4 text-sm leading-6 text-[#52645A]">
         You can apply only to a lender whose invitation you have approved.
         The figures below use the same simple-interest calculation as the

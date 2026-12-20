@@ -18,7 +18,12 @@ export async function proxy(request: NextRequest) {
       request.nextUrl.pathname.startsWith("/register") ||
       request.nextUrl.pathname.startsWith("/reset-password") ||
       request.nextUrl.pathname.startsWith("/auth/") ||
-      request.nextUrl.pathname.startsWith("/api/billing/webhook");
+      request.nextUrl.pathname.startsWith("/api/billing/webhook") ||
+      request.nextUrl.pathname.startsWith("/api/imports/parse") ||
+      request.nextUrl.pathname.startsWith("/stress-test") ||
+      request.nextUrl.pathname.startsWith("/seasonal") ||
+      request.nextUrl.pathname.startsWith("/integrations") ||
+      request.nextUrl.pathname.startsWith("/monitoring");
 
     if (publicPath) {
       return NextResponse.next();

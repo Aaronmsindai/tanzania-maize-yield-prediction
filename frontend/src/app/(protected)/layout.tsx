@@ -4,6 +4,7 @@ import { verifySession } from "@/lib/auth/dal";
 import OrganisationProvider from "@/components/organisations/organisation-provider";
 import SubscriptionGate from "@/components/billing/subscription-gate";
 import { createClient } from "@/lib/supabase/server";
+import { hasSupabasePublicConfig } from "@/lib/supabase/config";
 
 export default function ProtectedLayout({
   children,
@@ -31,6 +32,10 @@ async function AuthenticatedContent({
   children: ReactNode;
 }) {
   await io();
+
+  if (!hasSupabasePublicConfig()) {
+    return children;
+  }
 
   const session = await verifySession();
   const supabase = await createClient();

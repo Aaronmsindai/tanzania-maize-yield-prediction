@@ -1,7 +1,22 @@
+"use client";
+
 import type { ReactNode } from "react";
 import Link from "next/link";
 import LogoutButton from "@/components/auth/logout-button";
+import LanguageSwitcher from "@/components/i18n/language-switcher";
 import { getUiMessages } from "@/lib/i18n/get-messages";
+import { resolveLocale, type Locale } from "@/lib/i18n/config";
+import { useSyncExternalStore } from "react";
+
+function readLocaleCookie(): Locale {
+  const match = document.cookie.match(/(?:^|; )agricredit_locale=([^;]+)/);
+  return resolveLocale(match?.[1]);
+}
+
+function subscribe(onStoreChange: () => void) {
+  window.addEventListener("agricredit-locale", onStoreChange);
+  return () => window.removeEventListener("agricredit-locale", onStoreChange);
+}
 
 export default function AccountShell({
   title,
@@ -14,7 +29,8 @@ export default function AccountShell({
   links?: Array<{ href: string; label: string }>;
   showLogout?: boolean;
 }) {
-  const copy = getUiMessages();
+  const locale = useSyncExternalStore(subscribe, readLocaleCookie, () => "en" as Locale);
+  const copy = getUiMessages(locale);
 
   return (
     <main className="min-h-screen bg-[#F6F8F7] px-5 py-10">
@@ -36,6 +52,7 @@ export default function AccountShell({
                 {link.label}
               </Link>
             ))}
+            <LanguageSwitcher locale={locale} />
             {showLogout ? <LogoutButton /> : null}
           </div>
         </div>

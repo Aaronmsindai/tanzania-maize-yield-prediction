@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Menu, X } from "lucide-react";
-
 const links = [
   { href: "#farmers", label: "Farmers" },
   { href: "#lenders", label: "Lenders" },

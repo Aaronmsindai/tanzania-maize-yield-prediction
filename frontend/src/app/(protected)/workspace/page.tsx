@@ -105,6 +105,10 @@ const navigation = [
   { label: "Repayments", href: "/repayments", icon: HandCoins },
   { label: "Risk monitoring", href: "/risk", icon: ShieldCheck },
   { label: "Documents", href: "/documents", icon: FileText },
+  { label: "Portfolio stress test", href: "/stress-test", icon: Activity },
+  { label: "Seasonal repayment", href: "/seasonal", icon: CalendarDays },
+  { label: "Data integrations", href: "/integrations", icon: FileText },
+  { label: "Portfolio monitoring", href: "/monitoring", icon: ShieldCheck },
 ];
 
 const management = [

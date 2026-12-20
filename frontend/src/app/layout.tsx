@@ -1,6 +1,6 @@
-
 import type { Metadata } from "next";
 import "./globals.css";
+import HtmlLang from "@/components/i18n/html-lang";
 
 export const metadata: Metadata = {
   title: "AgriCredit Pro | Agricultural Finance",
@@ -15,7 +15,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className="antialiased">{children}</body>
+      <body className="antialiased">
+        <HtmlLang />
+        {children}
+      </body>
     </html>
   );
 }

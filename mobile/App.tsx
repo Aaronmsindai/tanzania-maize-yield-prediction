@@ -57,6 +57,10 @@ export default function App() {
   const [applicationRevenue, setApplicationRevenue] = useState("");
   const [applicationExpenses, setApplicationExpenses] = useState("");
   const [selectedLender, setSelectedLender] = useState("");
+  const [plantingMonth, setPlantingMonth] = useState("");
+  const [harvestDate, setHarvestDate] = useState("");
+  const [saleDate, setSaleDate] = useState("");
+  const [cropName, setCropName] = useState("");
 
   useEffect(() => {
     let mounted = true;
@@ -311,6 +315,23 @@ export default function App() {
     setGps(`${position.coords.latitude.toFixed(5)}, ${position.coords.longitude.toFixed(5)}`);
   }
 
+  async function captureSeasonalRecord() {
+    await enqueueOfflineCapture({
+      id: `season-${Date.now()}`,
+      kind: "farmer_note",
+      payload: {
+        crop: cropName.trim(),
+        plantingMonth: plantingMonth.trim(),
+        harvestDate: harvestDate.trim(),
+        saleDate: saleDate.trim(),
+        gps: gps.trim() || "GPS unavailable",
+        dateBasis: "ESTIMATED",
+      },
+      createdAt: new Date().toISOString(),
+    });
+    setSummary(`${listOfflineCaptures().length} offline capture(s) waiting to sync. Seasonal dates stay estimated until confirmed.`);
+  }
+
   async function captureFieldVisit() {
     await enqueueOfflineCapture({
       id: `visit-${Date.now()}`,
@@ -440,6 +461,9 @@ export default function App() {
                       ? " Repayment recording is available."
                       : ""}
                   </Text>
+                  <Text style={styles.notice}>
+                    Portfolio figures stay inside your organisation role. Offline field captures sync only after the server accepts them. Portfolio monitoring, including PAR30, stays on the lender workspace and is not shown to farmers.
+                  </Text>
                   <Text style={styles.label}>Field visit note</Text>
                   <TextInput
                     style={styles.input}
@@ -522,6 +546,17 @@ export default function App() {
                   <TextInput style={styles.input} value={applicationExpenses} onChangeText={setApplicationExpenses} placeholder="Production expenses" keyboardType="numeric" />
                   <Pressable style={styles.button} onPress={() => void submitFarmerApplication()}>
                     <Text style={styles.buttonText}>Submit application</Text>
+                  </Pressable>
+                  <Text style={styles.heading}>Seasonal repayment</Text>
+                  <Text style={styles.notice}>
+                    Record planting and harvest timing with your farm records. A repayment due before the expected sale is a timing risk. Estimated dates stay labelled until they are confirmed. Maelezo haya ni ya msimu: malipo kabla ya mauzo ni hatari ya muda.
+                  </Text>
+                  <TextInput style={styles.input} value={cropName} onChangeText={setCropName} placeholder="Crop, for example Mahindi" />
+                  <TextInput style={styles.input} value={plantingMonth} onChangeText={setPlantingMonth} placeholder="Planting month 1-12" keyboardType="numeric" />
+                  <TextInput style={styles.input} value={harvestDate} onChangeText={setHarvestDate} placeholder="Expected harvest date YYYY-MM-DD" />
+                  <TextInput style={styles.input} value={saleDate} onChangeText={setSaleDate} placeholder="Expected sale date YYYY-MM-DD" />
+                  <Pressable style={styles.secondaryButton} onPress={() => void captureSeasonalRecord()}>
+                    <Text style={styles.secondaryButtonText}>Save seasonal dates offline</Text>
                   </Pressable>
                 </>
               )}

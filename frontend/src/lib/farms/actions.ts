@@ -29,7 +29,47 @@ export async function registerOwnFarm(formData: FormData) {
     throw new Error("Unable to register this farm.");
   }
 
+  const ward = String(formData.get("ward") ?? "").trim();
+  if (ward) {
+    const { data: farms } = await supabase
+      .from("farmer_farms")
+      .select("id")
+      .order("created_at", { ascending: false })
+      .limit(1);
+    const farmId = farms?.[0]?.id;
+    if (farmId) {
+      const { error: wardError } = await supabase.rpc("save_own_farm_ward", {
+        p_farm_id: farmId,
+        p_ward: ward,
+      });
+      if (wardError) {
+        throw new Error("The farm was saved, but the ward could not be recorded.");
+      }
+    }
+  }
+
   revalidatePath("/farmer/farms");
+}
+
+export async function saveOwnCropCycle(formData: FormData) {
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("save_own_crop_cycle", {
+    p_crop_id: String(formData.get("cropId") ?? ""),
+    p_planting_month: optionalNumber(formData.get("plantingMonth")),
+    p_expected_harvest_month: optionalNumber(formData.get("harvestMonth")),
+    p_expected_harvest_date: String(formData.get("harvestDate") ?? "") || null,
+    p_expected_sale_date: String(formData.get("saleDate") ?? "") || null,
+    p_other_income: optionalNumber(formData.get("otherIncome")),
+    p_existing_obligations: optionalNumber(formData.get("obligations")),
+    p_date_basis: "ESTIMATED",
+  });
+
+  if (error) {
+    throw new Error("Unable to save these seasonal dates.");
+  }
+
+  revalidatePath("/farmer/farms");
+  revalidatePath("/farmer/loans");
 }
 
 export async function addOwnFarmCrop(formData: FormData) {

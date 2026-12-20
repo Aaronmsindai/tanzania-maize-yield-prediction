@@ -1,8 +1,11 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import HeroVisual from "@/components/marketing/hero-visual";
 import LandingNav from "@/components/marketing/landing-nav";
 import { createClient } from "@/lib/supabase/server";
 import { hasSupabasePublicConfig } from "@/lib/supabase/config";
+import { getRequestLocale } from "@/lib/i18n/locale";
+import LanguageSwitcher from "@/components/i18n/language-switcher";
 
 type PublicPlan = {
   plan_id: string;
@@ -105,7 +108,22 @@ function formatLimit(value: number | null, connected: boolean, label: string) {
   return `${value.toLocaleString("en-TZ")} ${label.toLowerCase()}`;
 }
 
-export default async function LandingPage() {
+export default function LandingPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="flex min-h-screen items-center justify-center bg-[#f7f4ec] text-sm text-[#52645a]">
+          AgriCredit Pro
+        </main>
+      }
+    >
+      <LandingContent />
+    </Suspense>
+  );
+}
+
+async function LandingContent() {
+  const locale = await getRequestLocale();
   const catalogue = await loadPlans();
   const plans = catalogue?.plans ?? null;
   const catalogueConnected = plans !== null;
@@ -117,6 +135,9 @@ export default async function LandingPage() {
   return (
     <main className="min-h-screen bg-[#f7f4ec] text-[#14352b]">
       <LandingNav />
+      <div className="mx-auto flex max-w-6xl justify-end px-5 pt-4">
+        <LanguageSwitcher locale={locale} />
+      </div>
 
       <section className="mx-auto grid max-w-6xl items-center gap-10 px-5 py-14 lg:grid-cols-[1.05fr_0.95fr] lg:py-20">
         <div>

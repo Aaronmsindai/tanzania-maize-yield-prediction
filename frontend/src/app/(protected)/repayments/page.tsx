@@ -10,6 +10,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import LogoutButton from "@/components/auth/logout-button";
 import { useOrganisation } from "@/components/organisations/organisation-provider";
+import AlignmentBanner from "@/components/seasonal/alignment-banner";
 
 type LoanRow = {
   id: number;
@@ -474,6 +475,7 @@ export default function RepaymentsPage() {
       </header>
 
       <div className="mx-auto max-w-[1500px] p-5 md:p-9">
+        <AlignmentBanner context="loan" />
         <div className="mb-8 flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
           <div>
             <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.17em] text-[#84998d]">
