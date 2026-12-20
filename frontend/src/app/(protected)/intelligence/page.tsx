@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { verifySession } from "@/lib/auth/dal";
 import { recordYieldAssessment } from "@/lib/intelligence/yield-actions";
+import { saveDecisionRules } from "@/lib/intelligence/decision-actions";
 import { getYieldModelStatus } from "@/lib/intelligence/yield-model";
 import { createClient } from "@/lib/supabase/server";
 
@@ -35,6 +36,10 @@ export default async function IntelligencePage() {
     .from("agricultural_context_sources")
     .select("id, name, status, provider, limitations")
     .order("name");
+  const { data: ruleRows } = await supabase.rpc("get_organisation_decision_rules", {
+    p_organisation_id: session.organisationId,
+  });
+  const rules = Array.isArray(ruleRows) ? ruleRows[0] : null;
 
   const overdue = (loans ?? []).filter((loan) => loan.status === "OVERDUE").length;
   const canRecord = session.role === "ORG_ADMIN" || session.role === "CREDIT_OFFICER";
@@ -59,10 +64,42 @@ export default async function IntelligencePage() {
         <p className="text-sm">Loans marked overdue: {overdue}</p>
         <p className="mt-4 text-sm leading-6 text-[#52645a]">
           {status.available
-            ? `The yield model ${status.modelVersion} was trained from ${status.trainingSource} because the original model file is not in this repository. Holdout accuracy on that sample is ${(status.holdout.accuracy * 100).toFixed(1)}% and ROC AUC is ${status.holdout.rocAuc.toFixed(3)}. Five-fold stratified cross-validation accuracy is ${(status.crossValidation.accuracyMean * 100).toFixed(1)}% (±${(status.crossValidation.accuracyStd * 100).toFixed(1)}), with ROC AUC ${(status.crossValidation.rocAucMean).toFixed(3)}. A majority-class baseline on the holdout split scored ${(status.majorityBaselineAccuracy * 100).toFixed(1)}% accuracy. ${status.holdout.note}`
+            ? `The yield model ${status.modelVersion} was trained from ${status.trainingSource} because the original model file is not in this repository. Holdout accuracy on that sample is ${(status.holdout.accuracy * 100).toFixed(1)}%, precision ${(status.holdoutPrecision * 100).toFixed(1)}%, recall ${(status.holdoutRecall * 100).toFixed(1)}%, ROC AUC ${status.holdout.rocAuc.toFixed(3)}, and Brier score ${status.holdoutBrier.toFixed(3)}. Five-fold stratified cross-validation accuracy is ${(status.crossValidation.accuracyMean * 100).toFixed(1)}% (±${(status.crossValidation.accuracyStd * 100).toFixed(1)}), with ROC AUC ${(status.crossValidation.rocAucMean).toFixed(3)}. A majority-class baseline on the holdout split scored ${(status.majorityBaselineAccuracy * 100).toFixed(1)}% accuracy. Alternative models were compared and the exported forest was not replaced. ${status.holdout.note}`
             : "The maize yield model is unavailable, so no yield-class probability is calculated."}
         </p>
       </div>
+
+      <section className="mt-6 rounded-2xl border bg-white p-5">
+        <h2 className="text-lg font-semibold">Organisation review rules</h2>
+        <p className="mt-2 text-sm leading-6 text-[#52645a]">
+          Minimum repayment coverage is {Number(rules?.minimum_coverage ?? 1.25).toFixed(2)}.
+          Overdue instalments {rules?.review_overdue === false ? "are not flagged by this rule" : "require review"}.
+          A human lending decision is always required. These rules do not approve or reject a loan.
+        </p>
+        {session.role === "ORG_ADMIN" ? (
+          <form action={saveDecisionRules} className="mt-4 grid gap-3 md:grid-cols-2">
+            <label className="text-sm">
+              Minimum coverage
+              <input
+                name="minimumCoverage"
+                type="number"
+                min="0.1"
+                max="10"
+                step="0.05"
+                defaultValue={Number(rules?.minimum_coverage ?? 1.25)}
+                className="mt-2 w-full rounded-xl border px-3 py-2"
+              />
+            </label>
+            <label className="flex items-center gap-2 text-sm md:mt-7">
+              <input type="checkbox" name="reviewOverdue" defaultChecked={rules?.review_overdue !== false} />
+              Flag overdue instalments for review
+            </label>
+            <button className="rounded-xl bg-[#172B25] px-4 py-2 text-sm font-semibold text-white md:col-span-2">
+              Save review rules
+            </button>
+          </form>
+        ) : null}
+      </section>
 
       {canRecord && status.available ? (
         <form action={recordYieldAssessment} className="mt-6 grid gap-3 rounded-2xl border bg-white p-5 md:grid-cols-2">

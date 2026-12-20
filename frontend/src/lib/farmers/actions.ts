@@ -108,6 +108,21 @@ export async function revokeFarmerLink(linkId: string) {
   revalidatePath("/farmer/links");
 }
 
+export async function updateFarmerConsentScopes(formData: FormData) {
+  const supabase = await createClient();
+  const scopes = formData.getAll("scopes").map(String);
+  const { error } = await supabase.rpc("update_own_farmer_consent_scopes", {
+    p_link_id: String(formData.get("linkId") ?? ""),
+    p_scopes: scopes,
+  });
+
+  if (error) {
+    throw new Error("Unable to update the information shared with this lender.");
+  }
+
+  revalidatePath("/farmer/links");
+}
+
 export async function createFarmerInvitation(farmerId: number, phone: string) {
   await verifySession();
   const supabase = await createClient();

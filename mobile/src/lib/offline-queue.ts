@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { offlineStorageKey } from "./offline-owner";
 
 export type OfflineKind =
   | "farmer_note"
@@ -23,7 +24,7 @@ const memoryQueue: OfflineCapture[] = [];
 let activeOwnerId: string | null = null;
 
 function storageKey(ownerId: string | null) {
-  return ownerId ? `${LEGACY_STORAGE_KEY}.${ownerId}` : `${LEGACY_STORAGE_KEY}.signed-out`;
+  return offlineStorageKey(ownerId);
 }
 
 async function persist(queue: OfflineCapture[]) {

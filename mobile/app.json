@@ -35,6 +35,7 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      "./plugins/with-release-signing",
       "expo-secure-store",
       "expo-document-picker",
       [

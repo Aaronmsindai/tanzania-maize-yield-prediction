@@ -1,6 +1,6 @@
 # AgriCredit Pro development status
 
-Last updated: 20 December 2026, 21:45 Asia/Shanghai
+Last updated: 20 December 2026, 22:15 Asia/Shanghai
 
 ## Branch
 
@@ -41,14 +41,15 @@ Last updated: 20 December 2026, 21:45 Asia/Shanghai
 
 ## Verification
 
-- Fresh local install of bootstrap plus migrations `001`–`035`: succeeded.
-- SQL tests `001`–`021` on the local test database and on the fresh local install: 289 tests passed.
-- Migrations `034` and `035` applied on the local upgrade database. Tests `016`–`021` passed there.
+- Fresh local install of bootstrap plus migrations `001`–`036`: succeeded.
+- SQL tests `001`–`022` on the local test database and on the fresh local install: 313 tests passed.
+- Migration `036` applied on the local upgrade database. Tests `016`–`022` passed there: 76 tests.
 - Frontend unit tests: 85 passed.
 - Frontend TypeScript, lint, and production build: passed.
 - Mobile TypeScript and Expo Doctor: passed.
-- Android `assembleRelease` and `bundleRelease` succeeded after the mobile workflow changes. The APK is signed with `CN=Android Debug`. The rebuilt bundle contains the new farmer-registration, cost-breakdown, and staff-invitation strings. No emulator or device was attached.
-- `/farmer/activity`, `/account/security`, `/account/staff-invitation`, `/activity`, and `/notifications` redirect to login while Supabase public configuration is missing.
+- Offline queue owner-key test: 1 passed.
+- Android `assembleRelease` and `bundleRelease` succeeded. The APK is signed with `CN=Android Debug`. The rebuilt bundle contains notification mark-read and consent-update calls. No emulator or device was attached.
+- Public landing, login, and farmer registration pages rendered. `/farmer/links`, `/farmer/notifications`, `/notifications`, and `/intelligence` redirect to login while Supabase public configuration is missing.
 - Authenticated browser workflows were not executed. No Supabase project credentials are available in this environment.
 - Mobile app was typechecked. It was not run on an Android emulator, iOS simulator, or physical device.
 - Document file bytes were not uploaded, because hosted storage is not configured here.
@@ -62,7 +63,7 @@ Last updated: 20 December 2026, 21:45 Asia/Shanghai
 - Organisation renewal still depends on a verified payment recorded by a platform administrator.
 - The Android APK was not installed or exercised on a device or emulator.
 - No iOS development or release build was produced.
-- Hosted migrations `025`–`035` were not applied.
+- Hosted migrations `025`–`036` were not applied.
 - Store signing keys, an Apple Developer account, and a Google Play account are not configured.
 - Remote push notifications are not configured. In-app notices and local repayment reminder records exist.
 - Email delivery for staff invitations is not configured. The administrator receives a one-time token to share through a secure channel.
@@ -73,7 +74,7 @@ Last updated: 20 December 2026, 21:45 Asia/Shanghai
 ## Required before production
 
 1. Provide the AgriCredit Pro Testing URL and publishable or anon key. Do not put a service-role key in the web or mobile app.
-2. Approve the exact migration plan in `docs/AGRICREDIT_MIGRATION_PLAN.md` before applying migrations `025`–`035` to that testing project only. Do not apply them to the original hosted project.
+2. Approve the exact migration plan in `docs/AGRICREDIT_MIGRATION_PLAN.md` before applying migrations `025`–`036` to that testing project only. Do not apply them to the original hosted project.
 3. Configure a payment provider secret before enabling webhooks.
 4. Re-run authenticated end-to-end workflows against the testing database.
 5. Approve any production deploy or store submission separately.

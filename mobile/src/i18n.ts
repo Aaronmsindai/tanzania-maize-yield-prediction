@@ -67,6 +67,7 @@ const en = {
   irrigationCost: "Irrigation",
   transportCost: "Transport and storage",
   otherCost: "Other production costs",
+  markRead: "Mark as read",
 };
 
 const sw: typeof en = {
@@ -136,6 +137,7 @@ const sw: typeof en = {
   irrigationCost: "Umwagiliaji",
   transportCost: "Usafiri na uhifadhi",
   otherCost: "Gharama nyingine za uzalishaji",
+  markRead: "Weka kuwa imesomwa",
 };
 
 export function copyFor(locale: Locale) {

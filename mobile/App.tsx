@@ -87,7 +87,8 @@ export default function App() {
   const [repayments, setRepayments] = useState<Array<Record<string, string | number | null>>>([]);
   const [invitations, setInvitations] = useState<Array<{ invitation_id: string; organisation_name: string }>>([]);
   const [linkedLenders, setLinkedLenders] = useState<Array<{ organisation_id: string; organisation_name: string }>>([]);
-  const [notifications, setNotifications] = useState<Array<{ id: string; title: string; body: string }>>([]);
+  const [farmerLinks, setFarmerLinks] = useState<Array<{ link_id: string; organisation_name: string; status: string; scopes: string[] | null }>>([]);
+  const [notifications, setNotifications] = useState<Array<{ id: string; title: string; body: string; read_at: string | null }>>([]);
   const [selectedScopes, setSelectedScopes] = useState<string[]>(["PROFILE", "APPLICATION_STATUS"]);
   const [farmName, setFarmName] = useState("");
   const [region, setRegion] = useState("");
@@ -237,7 +238,7 @@ export default function App() {
       if (farmerResult.data?.phone) setPhone(farmerResult.data.phone);
 
       if (destination === "farmer") {
-        const [farmRows, cropRows, applicationRows, loanRows, repaymentRows, invitationRows, linkRows, noteRows] = await Promise.all([
+        const [farmRows, cropRows, applicationRows, loanRows, repaymentRows, invitationRows, linkRows, noteRows, farmerLinkRows] = await Promise.all([
           supabase.from("farmer_farms").select("id, name, region, district, ward, village, size_hectares, latitude, longitude, updated_at").order("created_at", { ascending: false }),
           supabase.from("farmer_farm_crops").select("id, farm_id, crop, season, planted_on, harvested_on, yield_kg, gross_revenue, production_expenses, planting_month, expected_harvest_date, expected_sale_date, date_basis, updated_at").order("created_at", { ascending: false }),
           supabase.rpc("get_farmer_portal_applications"),
@@ -245,7 +246,8 @@ export default function App() {
           supabase.rpc("get_farmer_portal_repayments"),
           supabase.rpc("list_my_farmer_invitations"),
           supabase.rpc("list_my_linked_farmer_records"),
-          supabase.from("farmer_notifications").select("id, title, body").order("created_at", { ascending: false }),
+          supabase.from("farmer_notifications").select("id, title, body, read_at").order("created_at", { ascending: false }),
+          supabase.rpc("list_my_farmer_links"),
         ]);
         setFarms((farmRows.data ?? []) as Array<Record<string, string | number | null>>);
         setCrops((cropRows.data ?? []) as Array<Record<string, string | number | null>>);
@@ -255,8 +257,9 @@ export default function App() {
         setInvitations(Array.isArray(invitationRows.data) ? invitationRows.data : []);
         const links = Array.isArray(linkRows.data) ? linkRows.data : [];
         setLinkedLenders(links);
+        setFarmerLinks(Array.isArray(farmerLinkRows.data) ? farmerLinkRows.data : []);
         setSelectedLender((current) => current || links[0]?.organisation_id || "");
-        setNotifications((noteRows.data ?? []) as Array<{ id: string; title: string; body: string }>);
+        setNotifications((noteRows.data ?? []) as Array<{ id: string; title: string; body: string; read_at: string | null }>);
         setSelectedFarmId((current) => current || String(farmRows.data?.[0]?.id ?? ""));
       }
 
@@ -1057,6 +1060,33 @@ export default function App() {
                           <Pressable style={styles.secondaryButton} onPress={() => void respond(invitation.invitation_id, "REJECTED")}><Text style={styles.secondaryButtonText}>{copy.reject}</Text></Pressable>
                         </View>
                       ))}
+                      {farmerLinks.map((link) => (
+                        <View key={link.link_id}>
+                          <Text style={styles.notice}>{link.organisation_name} · {link.status}</Text>
+                          {link.status === "ACTIVE" ? (
+                            <>
+                              <Pressable
+                                style={styles.secondaryButton}
+                                onPress={() => void supabase.rpc("update_own_farmer_consent_scopes", { p_link_id: link.link_id, p_scopes: selectedScopes }).then(({ error: consentError }) => {
+                                  if (consentError) setError("Unable to update shared information.");
+                                  else void loadWorkspace();
+                                })}
+                              >
+                                <Text style={styles.secondaryButtonText}>Update shared information</Text>
+                              </Pressable>
+                              <Pressable
+                                style={styles.secondaryButton}
+                                onPress={() => void supabase.rpc("revoke_farmer_organisation_link", { p_link_id: link.link_id }).then(({ error: revokeError }) => {
+                                  if (revokeError) setError("Unable to revoke this lender link.");
+                                  else void loadWorkspace();
+                                })}
+                              >
+                                <Text style={styles.secondaryButtonText}>Revoke</Text>
+                              </Pressable>
+                            </>
+                          ) : null}
+                        </View>
+                      ))}
                     </>
                   ) : null}
                   {farmerTab === "more" ? (
@@ -1066,7 +1096,19 @@ export default function App() {
                       <Pressable style={styles.button} onPress={() => void supabase.rpc("update_own_farmer_profile", { p_full_name: fullName, p_phone: phone, p_preferred_language: locale }).then(() => setNotice("Profile saved."))}><Text style={styles.buttonText}>{copy.profile}</Text></Pressable>
                       <Pressable style={styles.secondaryButton} onPress={() => void uploadDocument(false)}><Text style={styles.secondaryButtonText}>{copy.documents}</Text></Pressable>
                       <Pressable style={styles.secondaryButton} onPress={() => void uploadDocument(true)}><Text style={styles.secondaryButtonText}>Photograph document</Text></Pressable>
-                      {notifications.map((item) => <Text key={item.id} style={styles.notice}>{item.title}: {item.body}</Text>)}
+                      {notifications.map((item) => (
+                        <View key={item.id}>
+                          <Text style={styles.notice}>{item.title}: {item.body}</Text>
+                          {!item.read_at ? (
+                            <Pressable
+                              style={styles.secondaryButton}
+                              onPress={() => void supabase.rpc("mark_farmer_notification_read", { p_notification_id: item.id }).then(() => loadWorkspace())}
+                            >
+                              <Text style={styles.secondaryButtonText}>{copy.markRead}</Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      ))}
                       <Text style={styles.notice}>{copy.offline}: {queueCount}. {copy.restartSafe}</Text>
                       <Pressable style={styles.button} onPress={() => void syncQueue()}><Text style={styles.buttonText}>{copy.sync}</Text></Pressable>
                       <Pressable style={styles.secondaryButton} onPress={() => void retryFailedCaptures().then(() => syncQueue())}><Text style={styles.secondaryButtonText}>Retry failed sync</Text></Pressable>

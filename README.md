@@ -35,6 +35,11 @@ Authenticated workflows require a non-production Supabase project. This reposito
 - Release preparation: `AGRICREDIT_RELEASE.md`
 - Database migrations and tests: `supabase/README.md`
 - Hosted migration approval plan: `docs/AGRICREDIT_MIGRATION_PLAN.md`
+- User guide: `docs/AGRICREDIT_USER_GUIDE.md`
+- Administrator guide: `docs/AGRICREDIT_ADMIN_GUIDE.md`
+- Model evaluation: `docs/AGRICREDIT_MODEL_EVALUATION.md`
+- Agricultural data integrations: `docs/AGRICREDIT_AGRICULTURAL_DATA.md`
+- Backup and recovery: `docs/AGRICREDIT_BACKUP_AND_RECOVERY.md`
 
 ## Release boundaries
 

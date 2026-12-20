@@ -1,6 +1,7 @@
 import { verifySession } from "@/lib/auth/dal";
 import {
   cancelOrganisationSubscription,
+  refreshOrganisationSubscription,
   requestOrganisationInvoice,
   selectOrganisationPlan,
 } from "@/lib/billing/organisation-actions";
@@ -97,6 +98,11 @@ export default async function OrganisationBillingPage() {
           <form action={requestOrganisationInvoice} className="mt-3">
             <button className="rounded-xl border px-4 py-2 text-sm font-semibold">
               Request subscription invoice
+            </button>
+          </form>
+          <form action={refreshOrganisationSubscription} className="mt-3">
+            <button className="rounded-xl border px-4 py-2 text-sm font-semibold">
+              Refresh subscription status
             </button>
           </form>
           <form action={cancelOrganisationSubscription} className="mt-3">

@@ -43,6 +43,20 @@ export async function requestOrganisationInvoice() {
   revalidatePath("/billing");
 }
 
+export async function refreshOrganisationSubscription() {
+  const session = await requireOrganisationAdmin();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("refresh_organisation_subscription_status", {
+    p_organisation_id: session.organisationId,
+  });
+
+  if (error) {
+    throw new Error("Unable to refresh the subscription status.");
+  }
+
+  revalidatePath("/billing");
+}
+
 export async function cancelOrganisationSubscription() {
   const session = await requireOrganisationAdmin();
   const supabase = await createClient();

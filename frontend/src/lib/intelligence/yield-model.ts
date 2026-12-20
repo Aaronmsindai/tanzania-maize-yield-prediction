@@ -90,6 +90,10 @@ export function getYieldModelStatus() {
     holdout: yieldModel.holdout,
     majorityBaselineAccuracy: evaluation.majorityBaseline.accuracy,
     crossValidation: evaluation.crossValidation,
+    holdoutPrecision: evaluation.randomForest.precision,
+    holdoutRecall: evaluation.randomForest.recall,
+    holdoutBrier: evaluation.randomForest.brier,
+    modelReplaced: evaluation.modelReplacement.replaced,
   };
 }
 

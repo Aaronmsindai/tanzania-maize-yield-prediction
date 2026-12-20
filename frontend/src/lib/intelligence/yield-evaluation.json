@@ -5,9 +5,23 @@
   "missingYieldRows": 0,
   "highYieldShare": 0.302,
   "holdoutRows": 100,
+  "classBalance": {
+    "highYield": 151,
+    "notHighYield": 349
+  },
   "randomForest": {
     "accuracy": 0.6,
-    "rocAuc": 0.5576190476190477
+    "precision": 0.32142857142857145,
+    "recall": 0.3,
+    "f1": 0.3103448275862069,
+    "rocAuc": 0.5576190476190477,
+    "brier": 0.24546300010816324,
+    "confusionMatrix": {
+      "trueNegative": 51,
+      "falsePositive": 19,
+      "falseNegative": 21,
+      "truePositive": 9
+    }
   },
   "majorityBaseline": {
     "accuracy": 0.7,
@@ -20,6 +34,112 @@
     "rocAucMean": 0.5890682561944833,
     "rocAucStd": 0.0616646215270534
   },
+  "calibration": {
+    "brier": 0.24546300010816324,
+    "bins": [
+      {
+        "predicted": 0.08074603174603176,
+        "observed": 0.14285714285714285
+      },
+      {
+        "predicted": 0.23918596491228078,
+        "observed": 0.3684210526315789
+      },
+      {
+        "predicted": 0.35026619047619045,
+        "observed": 0.4
+      },
+      {
+        "predicted": 0.4799966666666666,
+        "observed": 0.25
+      },
+      {
+        "predicted": 0.7045345238095237,
+        "observed": 0.35
+      }
+    ]
+  },
+  "leakageCheck": {
+    "featureColumns": [
+      "AgYearStart",
+      "ReportedArea_ha_",
+      "GPS_lat",
+      "GPS_lon",
+      "L1_GID",
+      "L2_GID",
+      "L3_GID"
+    ],
+    "excludedOutcomeColumnsPresentInFeatures": [],
+    "featureTargetCorrelations": {
+      "AgYearStart": 0.037329928875897464,
+      "ReportedArea_ha_": -0.12163804345481315,
+      "GPS_lat": -0.02206850964229279,
+      "GPS_lon": -0.11677385178622203,
+      "L1_GID": -0.02860986596984668,
+      "L2_GID": -0.0257827959994459,
+      "L3_GID": -0.03102256447343904
+    },
+    "note": "Training features exclude recorded yield and production totals. A correlation is not proof of leakage, but yield columns are kept out of the feature set."
+  },
+  "alternativeModels": {
+    "logisticRegression": {
+      "accuracy": 0.61,
+      "precision": 0.40425531914893614,
+      "recall": 0.6333333333333333,
+      "f1": 0.4935064935064935,
+      "rocAuc": 0.6552380952380952,
+      "brier": 0.22894078612895208,
+      "confusionMatrix": {
+        "trueNegative": 42,
+        "falsePositive": 28,
+        "falseNegative": 11,
+        "truePositive": 19
+      },
+      "crossValidationAccuracyMean": 0.5860000000000001
+    },
+    "gradientBoosting": {
+      "accuracy": 0.65,
+      "precision": 0.2727272727272727,
+      "recall": 0.1,
+      "f1": 0.14634146341463414,
+      "rocAuc": 0.5666666666666668,
+      "brier": 0.22699698886938904,
+      "confusionMatrix": {
+        "trueNegative": 62,
+        "falsePositive": 8,
+        "falseNegative": 27,
+        "truePositive": 3
+      },
+      "crossValidationAccuracyMean": 0.664
+    },
+    "balancedRandomForest": {
+      "accuracy": 0.57,
+      "precision": 0.2903225806451613,
+      "recall": 0.3,
+      "f1": 0.29508196721311475,
+      "rocAuc": 0.5533333333333333,
+      "brier": 0.25366002763990936,
+      "confusionMatrix": {
+        "trueNegative": 48,
+        "falsePositive": 22,
+        "falseNegative": 21,
+        "truePositive": 9
+      },
+      "crossValidationAccuracyMean": 0.614
+    }
+  },
+  "modelReplacement": {
+    "replaced": false,
+    "reason": "No alternative is adopted unless it beats the majority-class baseline on both the holdout split and cross-validation. The exported model stays the existing random forest.",
+    "candidatesBeatingBaseline": []
+  },
   "notRepaymentProbability": true,
+  "limitations": [
+    "The sample has 500 Tanzania maize observations and is not a national credit dataset.",
+    "The high-yield class is the minority class.",
+    "Holdout and cross-validation accuracy remain below the majority-class baseline.",
+    "The probability estimates the high-yield class. It is not a repayment probability.",
+    "A lending decision still requires human review."
+  ],
   "note": "Holdout metrics describe a stratified split of sample_data.csv. They are experimental, weaker than a production credit model, and they are not a repayment forecast."
 }

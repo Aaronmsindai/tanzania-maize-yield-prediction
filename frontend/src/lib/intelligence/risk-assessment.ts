@@ -17,11 +17,13 @@ export function buildExplainableRiskAssessment(input: {
   overdueInstalments: number;
   farmSizeHa: number;
   seasonRisk: "low" | "medium" | "high";
+  minimumCoverage?: number;
 }): ExplainableRiskAssessment {
   const factors: RiskFactor[] = [];
   let score = 70;
+  const minimumCoverage = input.minimumCoverage && input.minimumCoverage > 0 ? input.minimumCoverage : 1.25;
 
-  if (input.repaymentCoverage >= 1.25) {
+  if (input.repaymentCoverage >= minimumCoverage) {
     score += 10;
     factors.push({
       key: "coverage",
@@ -35,7 +37,7 @@ export function buildExplainableRiskAssessment(input: {
       key: "coverage",
       label: "Repayment coverage",
       impact: "negative",
-      detail: "Coverage is below the preferred 1.25 threshold.",
+      detail: `Coverage is below the preferred ${minimumCoverage.toFixed(2)} threshold.`,
     });
   }
 

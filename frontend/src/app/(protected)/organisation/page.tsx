@@ -228,6 +228,27 @@ export default function OrganisationPage() {
     });
   }, [loadData]);
 
+  async function changeMemberRole(memberId: string, nextRole: Role) {
+    setError("");
+    setNotice("");
+
+    const { error: roleError } = await supabase.rpc(
+      "change_organisation_member_role",
+      {
+        p_member_id: memberId,
+        p_role: nextRole,
+      },
+    );
+
+    if (roleError) {
+      setError(roleError.message || "Unable to change this staff role.");
+      return;
+    }
+
+    setNotice("The staff role was updated.");
+    await loadData(true);
+  }
+
   async function reviewRequest(
     requestId: string,
     decision: "APPROVED" | "REJECTED",
@@ -635,9 +656,26 @@ export default function OrganisationPage() {
                     <span className="text-xs text-[#87938C] md:hidden">
                       Role:{" "}
                     </span>
-                    <span className="text-sm text-[#52645A]">
-                      {roleLabels[member.role]}
-                    </span>
+                    {isAdmin && member.status === "ACTIVE" ? (
+                      <select
+                        aria-label={`Role for ${member.full_name || member.email || "member"}`}
+                        value={member.role}
+                        onChange={(event) =>
+                          void changeMemberRole(member.id, event.target.value as Role)
+                        }
+                        className="rounded-xl border border-[#DCE5DF] px-3 py-2 text-sm"
+                      >
+                        <option value="ORG_ADMIN">Organisation Admin</option>
+                        <option value="CREDIT_OFFICER">Credit Officer</option>
+                        <option value="LOAN_MANAGER">Loan Manager</option>
+                        <option value="FIELD_OFFICER">Field Officer</option>
+                        <option value="AUDITOR">Auditor</option>
+                      </select>
+                    ) : (
+                      <span className="text-sm text-[#52645A]">
+                        {roleLabels[member.role]}
+                      </span>
+                    )}
                   </div>
 
                   <div>
