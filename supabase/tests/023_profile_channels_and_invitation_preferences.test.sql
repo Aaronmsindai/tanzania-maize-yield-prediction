@@ -266,17 +266,17 @@ SELECT extensions.throws_ok(
 );
 
 SELECT extensions.throws_ok(
-    $$ INSERT INTO public.billing_webhook_events (
-        provider, provider_event_id, payload_sha256, status
+    $$ INSERT INTO public.payment_webhook_events (
+        provider_key, idempotency_key, payload_sha256, verified
     ) VALUES (
         'unconfigured',
         'evt-1',
         'abc',
-        'RECORDED'
+        FALSE
     ) $$,
     '42501',
     NULL,
-    'An authenticated user cannot insert a billing webhook event'
+    'An authenticated user cannot insert a payment webhook event'
 );
 
 SELECT * FROM extensions.finish();

@@ -10,7 +10,7 @@ This directory holds local bootstrap files, forward migrations, and pgTAP tests.
 4. Apply every file in `migrations/` in filename order.
 5. Run every file in `tests/` with `pg_prove`.
 
-The current migration set ends at `20261220000037_profile_channels_and_webhook_events.sql`. The current SQL tests end at `023_profile_channels_and_invitation_preferences.test.sql`.
+The current migration set ends at `20261220000038_webhook_event_consolidation.sql`. The current SQL tests end at `024_webhook_event_consolidation.test.sql`.
 
 ## Hosted projects
 

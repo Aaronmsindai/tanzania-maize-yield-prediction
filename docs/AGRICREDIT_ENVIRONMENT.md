@@ -35,3 +35,5 @@ Use the same testing project as the web app. Add `agricreditpro://reset-password
 - Do not put a service-role key in either client.
 - Do not contact the original hosted Supabase project from this development line.
 - Hosted migrations on AgriCredit Pro Testing require a separate approval of the exact migration plan.
+
+The step-by-step testing setup is in `docs/AGRICREDIT_TESTING_SETUP.md`. `python3 scripts/check_testing_config.py` reports whether the public values are present and never prints the values.

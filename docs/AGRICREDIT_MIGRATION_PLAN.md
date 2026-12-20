@@ -6,7 +6,7 @@ This plan is for review. It does not authorise applying migrations to any hosted
 - AgriCredit Pro Testing: apply only after the testing project is confirmed and this exact plan is approved.
 - Local databases used for this review: `agricredit_test`, `agricredit_fresh`, `agricredit_upgrade`, `agricredit_release`.
 
-Hosted migrations `025`–`037` have not been applied.
+Hosted migrations `025`–`038` have not been applied.
 
 Apply the files in filename order. Do not skip a file.
 
@@ -159,7 +159,7 @@ Apply the files in filename order. Do not skip a file.
 ### 037 `20261220000037_profile_channels_and_webhook_events.sql`
 
 - Purpose: let organisation administrators update the organisation name and country, respect farmer invitation-notice preferences, catalogue unconfigured delivery channels, and keep a webhook event log that clients cannot write.
-- Tables and objects: `notification_delivery_channels`, `billing_webhook_events`, `update_organisation_profile`, replaced `create_farmer_link_invitation`.
+- Tables and objects: `notification_delivery_channels`, `billing_webhook_events`, `update_organisation_profile`, replaced `create_farmer_link_invitation`. `billing_webhook_events` is removed by `038` because `025` already created `payment_webhook_events`.
 - Dependencies: `035` and `036`.
 - Changes to existing data: seeds in-app delivery as `ACTIVE` and email, SMS, and push as `UNCONFIGURED`. No observations, messages, or payments are inserted.
 - Security: only an organisation administrator can update that organisation. Invitation notices follow the farmer preference. Authenticated users can read the delivery catalogue and cannot insert webhook events.
@@ -168,13 +168,25 @@ Apply the files in filename order. Do not skip a file.
 - Rollback: restore the testing backup.
 - Verification: `SELECT id, status FROM public.notification_delivery_channels;`, a field officer cannot call `update_organisation_profile`, and a farmer with invitation updates turned off does not receive an invitation notice.
 
+### 038 `20261220000038_webhook_event_consolidation.sql`
+
+- Purpose: keep one subscription webhook event log and remove the duplicate table added by `037`.
+- Tables and objects: `payment_webhook_events` from `025`; drop `billing_webhook_events`.
+- Dependencies: `025` and `037`.
+- Changes to existing data: drops `billing_webhook_events`. That table is not used to settle invoices.
+- Security: platform administrators can read `payment_webhook_events`. Authenticated users still cannot insert webhook events. No payment is marked successful.
+- RLS: enabled. A platform-admin select policy is added.
+- Destructive: drops `billing_webhook_events`.
+- Rollback: restore the testing backup.
+- Verification: `SELECT to_regclass('public.billing_webhook_events');` returns null, `SELECT to_regclass('public.payment_webhook_events');` returns the table, and an authenticated insert into `payment_webhook_events` is rejected.
+
 ## Local testing results
 
-- Fresh local install through `037`: succeeded.
-- SQL tests `001`–`023` on `agricredit_test` and `agricredit_fresh`: 326 passed.
-- Upgrade database received `037`. Tests `016`–`023` passed there: 89 passed.
+- Fresh local install through `038`: succeeded.
+- SQL tests `001`–`024` on `agricredit_test` and `agricredit_fresh`: 330 passed.
+- Upgrade database received `038`. Tests `016`–`024` passed there: 93 passed.
 - Hosted testing was not run. The testing URL and publishable key are not available here.
 
 ## Approval required
 
-Approve this exact file list, including `037`, before any hosted apply. After approval, apply only to AgriCredit Pro Testing, then re-run authenticated workflows. Do not apply the same files to the original hosted project.
+Approve this exact file list, including `038`, before any hosted apply. After approval, apply only to AgriCredit Pro Testing, then run `supabase/verify/hosted_testing_after_038.sql` and re-run authenticated workflows. Do not apply the same files to the original hosted project.

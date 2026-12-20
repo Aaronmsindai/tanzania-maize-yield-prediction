@@ -26,6 +26,7 @@ This checklist records the controls that the application is expected to keep. It
 ## Webhooks and notifications
 
 - `POST /api/billing/webhook` rejects deliveries while `PAYMENT_WEBHOOK_SECRET` is unset.
+- Subscription webhook idempotency uses `payment_webhook_events`. Clients cannot insert those rows.
 - A configured secret requires an HMAC signature. Even a valid signature does not mark an invoice paid until a provider is selected and enabled.
 - Email, SMS, and push channels remain `UNCONFIGURED`. In-app notices remain the active channel.
 - Invitation notices respect the farmer's invitation preference.
