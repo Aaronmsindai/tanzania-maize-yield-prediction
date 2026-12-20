@@ -49,6 +49,17 @@ export default async function OrganisationBillingPage() {
         .order("recorded_at", { ascending: false })
     : { data: [] };
 
+  const { data: catalogue } = canViewInvoices
+    ? await supabase.rpc("list_public_plan_catalogue")
+    : { data: [] };
+  const plans = (Array.isArray(catalogue) ? catalogue : []) as Array<{
+    plan_id: string;
+    name: string;
+    currency: string;
+    monthly_amount: number | null;
+    billing_interval: string;
+  }>;
+
   return (
     <main className="mx-auto max-w-4xl px-5 py-10">
       <h1 className="text-2xl font-semibold text-[#172B25]">Subscription billing</h1>
@@ -97,6 +108,16 @@ export default async function OrganisationBillingPage() {
             Requesting an invoice does not record a payment. A platform administrator
             records a verified manual payment, or a configured provider confirms it.
           </p>
+          <ul className="mt-4 space-y-1 text-sm text-[#52645A]">
+            {plans.map((plan) => (
+              <li key={plan.plan_id}>
+                {plan.name}:{" "}
+                {plan.monthly_amount === null
+                  ? "amount configured by the platform administrator"
+                  : `${plan.currency} ${Number(plan.monthly_amount).toLocaleString("en-TZ")} / ${plan.billing_interval.toLowerCase()}`}
+              </li>
+            ))}
+          </ul>
           <h2 className="mt-8 font-semibold">Invoices</h2>
           <ul className="mt-3 space-y-2 text-sm">
             {(invoices ?? []).map((invoice) => (

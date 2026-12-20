@@ -47,6 +47,16 @@ export default function App() {
   const [invitations, setInvitations] = useState<
     Array<{ invitation_id: string; organisation_name: string }>
   >([]);
+  const [linkedLenders, setLinkedLenders] = useState<
+    Array<{ organisation_id: string; organisation_name: string }>
+  >([]);
+  const [applicationAmount, setApplicationAmount] = useState("");
+  const [applicationTerm, setApplicationTerm] = useState("");
+  const [applicationRate, setApplicationRate] = useState("");
+  const [applicationPurpose, setApplicationPurpose] = useState("");
+  const [applicationRevenue, setApplicationRevenue] = useState("");
+  const [applicationExpenses, setApplicationExpenses] = useState("");
+  const [selectedLender, setSelectedLender] = useState("");
 
   useEffect(() => {
     let mounted = true;
@@ -123,12 +133,21 @@ export default function App() {
       setWorkspace(destination === "application" ? "onboarding" : destination);
 
       if (destination === "farmer") {
-        const [{ data: loans }, { data: passport }, { data: pendingInvitations }] = await Promise.all([
+        const [
+          { data: loans },
+          { data: passport },
+          { data: pendingInvitations },
+          { data: linkedRecords },
+        ] = await Promise.all([
           supabase.rpc("get_farmer_portal_loans"),
           supabase.rpc("get_farmer_credit_passport"),
           supabase.rpc("list_my_farmer_invitations"),
+          supabase.rpc("list_my_linked_farmer_records"),
         ]);
         setInvitations(Array.isArray(pendingInvitations) ? pendingInvitations : []);
+        const links = Array.isArray(linkedRecords) ? linkedRecords : [];
+        setLinkedLenders(links);
+        setSelectedLender((current) => current || links[0]?.organisation_id || "");
         setSummary(
           `${farmerResult.data?.full_name ?? "Farmer"} · ${
             Array.isArray(loans) ? loans.length : 0
@@ -248,6 +267,37 @@ export default function App() {
     }
 
     await loadWorkspace();
+  }
+
+  async function submitFarmerApplication() {
+    if (!selectedLender) {
+      setError("Approve a lender invitation before submitting an application.");
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+    const { error: applicationError } = await supabase.rpc("submit_own_loan_application", {
+      p_organisation_id: selectedLender,
+      p_loan_amount: Number(applicationAmount),
+      p_term_months: Number(applicationTerm),
+      p_interest_rate: Number(applicationRate),
+      p_expected_revenue: Number(applicationRevenue),
+      p_total_expenses: Number(applicationExpenses),
+      p_loan_purpose: applicationPurpose.trim(),
+      p_season: null,
+      p_notes: "Submitted from the mobile farmer portal",
+    });
+    setLoading(false);
+
+    if (applicationError) {
+      setError("Unable to submit this application. Check the figures and the lender link.");
+      return;
+    }
+
+    setApplicationAmount("");
+    setApplicationPurpose("");
+    setSummary("Application submitted. A yield estimate is not a repayment decision.");
   }
 
   async function captureGps() {
@@ -447,6 +497,32 @@ export default function App() {
                       </Pressable>
                     </View>
                   ))}
+                  <Text style={styles.heading}>Apply to a linked lender</Text>
+                  <Text style={styles.notice}>
+                    Applications go only to a lender you have approved. The server
+                    recalculates repayment coverage. A yield probability is not stored.
+                  </Text>
+                  {linkedLenders.map((lender) => (
+                    <Pressable
+                      key={lender.organisation_id}
+                      style={styles.secondaryButton}
+                      onPress={() => setSelectedLender(lender.organisation_id)}
+                    >
+                      <Text style={styles.secondaryButtonText}>
+                        {selectedLender === lender.organisation_id ? "Selected: " : "Choose: "}
+                        {lender.organisation_name}
+                      </Text>
+                    </Pressable>
+                  ))}
+                  <TextInput style={styles.input} value={applicationAmount} onChangeText={setApplicationAmount} placeholder="Requested amount" keyboardType="numeric" />
+                  <TextInput style={styles.input} value={applicationTerm} onChangeText={setApplicationTerm} placeholder="Term in months" keyboardType="numeric" />
+                  <TextInput style={styles.input} value={applicationRate} onChangeText={setApplicationRate} placeholder="Annual interest rate" keyboardType="numeric" />
+                  <TextInput style={styles.input} value={applicationPurpose} onChangeText={setApplicationPurpose} placeholder="Loan purpose" />
+                  <TextInput style={styles.input} value={applicationRevenue} onChangeText={setApplicationRevenue} placeholder="Expected gross revenue" keyboardType="numeric" />
+                  <TextInput style={styles.input} value={applicationExpenses} onChangeText={setApplicationExpenses} placeholder="Production expenses" keyboardType="numeric" />
+                  <Pressable style={styles.button} onPress={() => void submitFarmerApplication()}>
+                    <Text style={styles.buttonText}>Submit application</Text>
+                  </Pressable>
                 </>
               )}
 

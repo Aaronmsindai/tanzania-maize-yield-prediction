@@ -5,7 +5,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "AgriCredit Pro | Agricultural Finance",
   description:
-    "Intelligent agricultural credit assessment and portfolio management platform.",
+    "Agricultural lending for Tanzania. Farmer consent, farm assessment, loan management, and organisation subscriptions.",
 };
 
 export default function RootLayout({

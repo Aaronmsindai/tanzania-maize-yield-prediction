@@ -104,6 +104,7 @@ const navigation = [
   { label: "Loan portfolio", href: "/loans", icon: Wallet },
   { label: "Repayments", href: "/repayments", icon: HandCoins },
   { label: "Risk monitoring", href: "/risk", icon: ShieldCheck },
+  { label: "Documents", href: "/documents", icon: FileText },
 ];
 
 const management = [

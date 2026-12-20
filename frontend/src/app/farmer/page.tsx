@@ -7,6 +7,7 @@ const farmerLinks = [
   { href: "/farmer/profile", label: "Profile" },
   { href: "/farmer/farms", label: "Farms" },
   { href: "/farmer/apply", label: "Apply" },
+  { href: "/farmer/documents", label: "Documents" },
   { href: "/farmer/links", label: "Linked lenders" },
   { href: "/farmer/loans", label: "Loans" },
   { href: "/farmer/passport", label: "Credit Passport" },

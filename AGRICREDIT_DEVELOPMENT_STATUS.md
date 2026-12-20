@@ -1,6 +1,6 @@
 # AgriCredit Pro development status
 
-Last updated: 20 December 2026, 16:35 Asia/Shanghai
+Last updated: 20 December 2026, 17:20 Asia/Shanghai
 
 ## Branch
 
@@ -29,32 +29,39 @@ Last updated: 20 December 2026, 16:35 Asia/Shanghai
 - Suspended or cancelled subscriptions redirect lender pages to billing. Farmer accounts are not gated by a lender subscription.
 - Lenders can open authorised farm records only when the farmer granted farm-details consent.
 - Farmer invitation creation now shows the result on the page. The farmer still has to sign in and approve.
+- The public landing page now uses a commercial agricultural-finance layout: navigation, hero illustration, farmer services, lender services, risk assessment, loan management, consent explanation, plan cards, and footer. Plan prices are shown only when the catalogue is connected.
+- Migration `029` adds private application-document metadata, farmer and lender document functions, yield-assessment storage, and a public plan catalogue that includes configured seat and farmer-record limits. Farmers cannot read yield assessments. Recording a yield assessment does not write `prob_high_yield` on the application.
+- The original `rf_credit_risk_model_v2.pkl` is still absent. The web app uses a forest retrained from `sample_data.csv` with the same features and settings as `app.py`. A separate holdout split of that sample scored 60.0% accuracy and ROC AUC 0.558. Those figures are not a production accuracy claim, and the probability is a high-yield class estimate, not a repayment probability.
+- Lender and farmer pages can upload PDF or image documents to the private `application-documents` bucket when Supabase storage is configured.
+- Billing shows catalogue amounts to organisation administrators when the catalogue function is available.
+- The mobile farmer portal can submit a loan application to an approved lender link.
 
 ## Verification
 
-- Fresh local install of bootstrap plus migrations `001`–`028`: succeeded.
-- Upgrade local install from migrations `001`–`024`, then `025`–`028`: succeeded.
-- Reapplication of `025` and `026` on the fresh database: succeeded.
-- SQL tests `001`–`014` on the fresh local database: passed.
-- Frontend unit tests: 52 passed.
+- Fresh local install of bootstrap plus migrations `001`–`028`: succeeded earlier.
+- Migration `029` applied on the local `agricredit_test`, `agricredit_fresh`, and `agricredit_upgrade` databases.
+- SQL tests `001`–`015` on the local test database: passed.
+- Frontend unit tests: 57 passed.
 - Frontend TypeScript, lint, and production build: passed.
 - Mobile TypeScript: passed.
-- Web preview: Next.js development server on port 3000. Public pages load. Protected pages redirect to login because Supabase public environment variables are not set.
+- Landing page desktop and mobile layouts were checked in a browser. Farmer registration and organisation registration remain separate. Plan cards did not show invented prices.
 - Authenticated browser workflows were not executed. No Supabase project credentials are available in this environment.
 - Mobile app was typechecked. It was not run on an Android emulator, iOS simulator, or physical device.
+- Document file bytes were not uploaded, because hosted storage is not configured here.
 
 ## Still incomplete
 
-- Live registration, consent, loan, and billing workflows need a non-production Supabase project and public keys.
+- Live registration, consent, loan, document, and billing workflows need a non-production Supabase project and public keys.
 - Payment provider verification is not connected. Manual platform payment recording remains the only payment path, and it still requires an authorised administrator and a matching invoice.
-- Document uploads and the maize yield model are not connected to Next.js underwriting.
+- The original pickled yield model is still missing. The retrained sample model has weak holdout performance and must stay an underwriting note.
 - Organisation renewal still depends on a verified payment recorded by a platform administrator.
 - Android and iOS release builds were not produced.
+- Hosted migrations `025`–`029` were not applied.
 
 ## Required before production
 
 1. Provide non-production Supabase URL and publishable key. Do not put a service-role key in the web or mobile app.
-2. Apply migrations `025`–`027` to a non-production database only after explicit approval. Do not apply them to hosted production without approval.
+2. Apply migrations `025`–`029` to a non-production database only after explicit approval. Do not apply them to hosted production without approval.
 3. Configure a payment provider secret before enabling webhooks.
 4. Re-run authenticated end-to-end workflows against that database.
 5. Approve any production deploy or store submission separately.
