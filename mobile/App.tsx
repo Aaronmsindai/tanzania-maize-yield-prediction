@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  BackHandler,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -9,12 +10,17 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import type { Session } from "@supabase/supabase-js";
 import * as Location from "expo-location";
-import { supabase } from "./src/lib/supabase";
+import * as DocumentPicker from "expo-document-picker";
+import * as ImagePicker from "expo-image-picker";
+import * as Notifications from "expo-notifications";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { supabase, supabaseConfigured } from "./src/lib/supabase";
 import { resolveMobileAccountDestination } from "./src/lib/account-routing";
 import {
   canRecordRepayments,
@@ -25,31 +31,76 @@ import {
   enqueueOfflineCapture,
   listOfflineCaptures,
   loadOfflineCaptures,
+  retryFailedCaptures,
   syncOfflineCaptures,
 } from "./src/lib/offline-queue";
-import { supabaseConfigured } from "./src/lib/supabase";
+import { copyFor, formatTzs, type Locale } from "./src/i18n";
 
 type Workspace = "login" | "platform" | "lender" | "farmer" | "onboarding";
+type FarmerTab = "home" | "farms" | "loans" | "links" | "more";
+type LenderTab = "home" | "farmers" | "applications" | "portfolio" | "more";
+
+const SCOPES = [
+  "PROFILE",
+  "FARM_DETAILS",
+  "APPLICATION_STATUS",
+  "LOAN_DETAILS",
+  "REPAYMENT_HISTORY",
+  "CREDIT_PASSPORT",
+] as const;
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: false,
+    shouldSetBadge: false,
+    shouldShowBanner: true,
+    shouldShowList: true,
+  }),
+});
 
 export default function App() {
+  const { width } = useWindowDimensions();
+  const tablet = width >= 768;
+  const [locale, setLocale] = useState<Locale>("en");
+  const copy = copyFor(locale);
   const [session, setSession] = useState<Session | null>(null);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [loading, setLoading] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [workspace, setWorkspace] = useState<Workspace>("login");
   const [role, setRole] = useState<string | null>(null);
-  const [summary, setSummary] = useState("Sign in to open your workspace.");
-  const [farmerName, setFarmerName] = useState("");
-  const [visitNote, setVisitNote] = useState("");
+  const [organisationId, setOrganisationId] = useState<string | null>(null);
+  const [farmerTab, setFarmerTab] = useState<FarmerTab>("home");
+  const [lenderTab, setLenderTab] = useState<LenderTab>("home");
+  const [authMode, setAuthMode] = useState<"signin" | "register" | "reset">("signin");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [farms, setFarms] = useState<Array<Record<string, string | number | null>>>([]);
+  const [crops, setCrops] = useState<Array<Record<string, string | number | null>>>([]);
+  const [applications, setApplications] = useState<Array<Record<string, string | number | null>>>([]);
+  const [loans, setLoans] = useState<Array<Record<string, string | number | null>>>([]);
+  const [repayments, setRepayments] = useState<Array<Record<string, string | number | null>>>([]);
+  const [invitations, setInvitations] = useState<Array<{ invitation_id: string; organisation_name: string }>>([]);
+  const [linkedLenders, setLinkedLenders] = useState<Array<{ organisation_id: string; organisation_name: string }>>([]);
+  const [notifications, setNotifications] = useState<Array<{ id: string; title: string; body: string }>>([]);
+  const [selectedScopes, setSelectedScopes] = useState<string[]>(["PROFILE", "APPLICATION_STATUS"]);
+  const [farmName, setFarmName] = useState("");
+  const [region, setRegion] = useState("");
+  const [district, setDistrict] = useState("");
+  const [ward, setWard] = useState("");
+  const [village, setVillage] = useState("");
+  const [sizeHa, setSizeHa] = useState("");
   const [gps, setGps] = useState("");
-  const [invitations, setInvitations] = useState<
-    Array<{ invitation_id: string; organisation_name: string }>
-  >([]);
-  const [linkedLenders, setLinkedLenders] = useState<
-    Array<{ organisation_id: string; organisation_name: string }>
-  >([]);
+  const [cropName, setCropName] = useState("Maize");
+  const [season, setSeason] = useState("2027");
+  const [plantingMonth, setPlantingMonth] = useState("");
+  const [harvestDate, setHarvestDate] = useState("");
+  const [saleDate, setSaleDate] = useState("");
+  const [selectedFarmId, setSelectedFarmId] = useState("");
   const [applicationAmount, setApplicationAmount] = useState("");
   const [applicationTerm, setApplicationTerm] = useState("");
   const [applicationRate, setApplicationRate] = useState("");
@@ -57,39 +108,55 @@ export default function App() {
   const [applicationRevenue, setApplicationRevenue] = useState("");
   const [applicationExpenses, setApplicationExpenses] = useState("");
   const [selectedLender, setSelectedLender] = useState("");
-  const [plantingMonth, setPlantingMonth] = useState("");
-  const [harvestDate, setHarvestDate] = useState("");
-  const [saleDate, setSaleDate] = useState("");
-  const [cropName, setCropName] = useState("");
+  const [lenderFarmers, setLenderFarmers] = useState<Array<Record<string, string | number | null>>>([]);
+  const [lenderApplications, setLenderApplications] = useState<Array<Record<string, string | number | null>>>([]);
+  const [lenderLoans, setLenderLoans] = useState<Array<Record<string, string | number | null>>>([]);
+  const [schedule, setSchedule] = useState<Array<Record<string, string | number | null>>>([]);
+  const [members, setMembers] = useState<Array<Record<string, string | null>>>([]);
+  const [entitlements, setEntitlements] = useState<Array<Record<string, string | number | boolean | null>>>([]);
+  const [invoices, setInvoices] = useState<Array<Record<string, string | number | null>>>([]);
+  const [reviewComment, setReviewComment] = useState("");
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [selectedScheduleId, setSelectedScheduleId] = useState("");
+  const [visitNote, setVisitNote] = useState("");
+  const [queueCount, setQueueCount] = useState(0);
 
   useEffect(() => {
-    let mounted = true;
+    void AsyncStorage.getItem("agricredit.locale").then((stored) => {
+      if (stored === "sw" || stored === "en") setLocale(stored);
+    });
+    void loadOfflineCaptures().then((items) => setQueueCount(items.length));
 
-    void loadOfflineCaptures();
+    const back = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (workspace === "farmer" && farmerTab !== "home") {
+        setFarmerTab("home");
+        return true;
+      }
+      if (workspace === "lender" && lenderTab !== "home") {
+        setLenderTab("home");
+        return true;
+      }
+      return false;
+    });
 
     if (!supabaseConfigured) {
-      setError("Sign-in is unavailable until the Supabase public configuration is provided.");
+      setError(copy.missingConfig);
       setCheckingSession(false);
-      return;
+      return () => back.remove();
     }
 
     supabase.auth.getSession().then(({ data, error: sessionError }) => {
-      if (!mounted) return;
-      if (sessionError) {
-        setError("Unable to restore your session. Please sign in again.");
-      }
+      if (sessionError) setError("Unable to restore your session. Please sign in again.");
       setSession(data.session);
       setCheckingSession(false);
     });
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, newSession) => {
-      if (mounted) setSession(newSession);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, next) => {
+      setSession(next);
     });
 
     return () => {
-      mounted = false;
+      back.remove();
       subscription.unsubscribe();
     };
   }, []);
@@ -100,31 +167,29 @@ export default function App() {
       setRole(null);
       return;
     }
-
     void loadWorkspace();
   }, [session]);
 
-  async function loadWorkspace() {
-    if (!session) {
-      return;
-    }
+  async function changeLocale(next: Locale) {
+    setLocale(next);
+    await AsyncStorage.setItem("agricredit.locale", next);
+  }
 
+  async function loadWorkspace() {
+    if (!session) return;
     setLoading(true);
     setError("");
-
     try {
-      const [{ data: isPlatformAdmin }, membershipResult, farmerResult] =
-        await Promise.all([
-          supabase.rpc("is_platform_admin"),
-          supabase
-            .from("organisation_members")
-            .select("organisation_id, role, status")
-            .eq("user_id", session.user.id)
-            .eq("status", "ACTIVE")
-            .limit(1),
-          supabase.from("farmer_accounts").select("id, full_name").maybeSingle(),
-        ]);
-
+      const [{ data: isPlatformAdmin }, membershipResult, farmerResult] = await Promise.all([
+        supabase.rpc("is_platform_admin"),
+        supabase
+          .from("organisation_members")
+          .select("organisation_id, role, status")
+          .eq("user_id", session.user.id)
+          .eq("status", "ACTIVE")
+          .limit(1),
+        supabase.from("farmer_accounts").select("id, full_name, phone, preferred_language").maybeSingle(),
+      ]);
       const membership = membershipResult.data?.[0] ?? null;
       const destination = resolveMobileAccountDestination({
         isAuthenticated: true,
@@ -132,176 +197,141 @@ export default function App() {
         hasActiveOrganisationMembership: Boolean(membership),
         hasFarmerAccount: Boolean(farmerResult.data),
       });
-
       setRole(membership?.role ?? null);
+      setOrganisationId(membership?.organisation_id ?? null);
       setWorkspace(destination === "application" ? "onboarding" : destination);
+      if (farmerResult.data?.preferred_language === "sw" || farmerResult.data?.preferred_language === "en") {
+        setLocale(farmerResult.data.preferred_language);
+      }
+      if (farmerResult.data?.full_name) setFullName(farmerResult.data.full_name);
+      if (farmerResult.data?.phone) setPhone(farmerResult.data.phone);
 
       if (destination === "farmer") {
-        const [
-          { data: loans },
-          { data: passport },
-          { data: pendingInvitations },
-          { data: linkedRecords },
-        ] = await Promise.all([
+        const [farmRows, cropRows, applicationRows, loanRows, repaymentRows, invitationRows, linkRows, noteRows] = await Promise.all([
+          supabase.from("farmer_farms").select("id, name, region, district, ward, village, size_hectares, latitude, longitude, updated_at").order("created_at", { ascending: false }),
+          supabase.from("farmer_farm_crops").select("id, farm_id, crop, season, planting_month, expected_harvest_date, expected_sale_date, date_basis, updated_at").order("created_at", { ascending: false }),
+          supabase.rpc("get_farmer_portal_applications"),
           supabase.rpc("get_farmer_portal_loans"),
-          supabase.rpc("get_farmer_credit_passport"),
+          supabase.rpc("get_farmer_portal_repayments"),
           supabase.rpc("list_my_farmer_invitations"),
           supabase.rpc("list_my_linked_farmer_records"),
+          supabase.from("farmer_notifications").select("id, title, body").order("created_at", { ascending: false }),
         ]);
-        setInvitations(Array.isArray(pendingInvitations) ? pendingInvitations : []);
-        const links = Array.isArray(linkedRecords) ? linkedRecords : [];
+        setFarms((farmRows.data ?? []) as Array<Record<string, string | number | null>>);
+        setCrops((cropRows.data ?? []) as Array<Record<string, string | number | null>>);
+        setApplications(Array.isArray(applicationRows.data) ? applicationRows.data : []);
+        setLoans(Array.isArray(loanRows.data) ? loanRows.data : []);
+        setRepayments(Array.isArray(repaymentRows.data) ? repaymentRows.data : []);
+        setInvitations(Array.isArray(invitationRows.data) ? invitationRows.data : []);
+        const links = Array.isArray(linkRows.data) ? linkRows.data : [];
         setLinkedLenders(links);
         setSelectedLender((current) => current || links[0]?.organisation_id || "");
-        setSummary(
-          `${farmerResult.data?.full_name ?? "Farmer"} · ${
-            Array.isArray(loans) ? loans.length : 0
-          } authorised loan(s) · ${
-            Array.isArray(passport) ? passport.length : 0
-          } passport organisation(s)`,
-        );
-      } else if (destination === "lender") {
-        const { data: farmers } = await supabase
-          .from("farmers")
-          .select("id, status")
-          .limit(50);
-        setSummary(
-          `${membership?.role ?? "Staff"} workspace · ${
-            farmers?.length ?? 0
-          } farmer record(s)`,
-        );
-      } else if (destination === "platform") {
-        setSummary(
-          "Platform administration is available. Lender financial records stay hidden unless you also have a membership.",
-        );
-      } else {
-        setSummary("Choose farmer registration or organisation access on the web app.");
+        setNotifications((noteRows.data ?? []) as Array<{ id: string; title: string; body: string }>);
+        setSelectedFarmId((current) => current || String(farmRows.data?.[0]?.id ?? ""));
+      }
+
+      if (destination === "lender" && membership?.organisation_id) {
+        const orgId = membership.organisation_id;
+        const [farmerRows, applicationRows, loanRows, scheduleRows, memberRows, entitlementRows] = await Promise.all([
+          supabase.from("farmers").select("id, farmer_code, full_name, region, primary_crop, status").eq("organisation_id", orgId).limit(50),
+          supabase.from("loan_applications").select("id, loan_amount, workflow_status, farmer_id, repayment_coverage, season").eq("organisation_id", orgId).limit(50),
+          supabase.from("loans").select("id, principal, status, farmer_id, total_repayment").eq("organisation_id", orgId).limit(50),
+          supabase.from("repayment_schedule").select("id, loan_id, due_date, amount_due, amount_paid, status").eq("organisation_id", orgId).limit(100),
+          supabase.from("organisation_members").select("user_id, role, status").eq("organisation_id", orgId),
+          supabase.rpc("get_my_organisation_entitlements", { p_organisation_id: orgId }),
+        ]);
+        setLenderFarmers((farmerRows.data ?? []) as Array<Record<string, string | number | null>>);
+        setLenderApplications((applicationRows.data ?? []) as Array<Record<string, string | number | null>>);
+        setLenderLoans((loanRows.data ?? []) as Array<Record<string, string | number | null>>);
+        setSchedule((scheduleRows.data ?? []) as Array<Record<string, string | number | null>>);
+        setMembers((memberRows.data ?? []) as Array<Record<string, string | null>>);
+        setEntitlements(Array.isArray(entitlementRows.data) ? entitlementRows.data : []);
+        if (membership.role === "ORG_ADMIN") {
+          const invoiceRows = await supabase.from("billing_invoices").select("id, amount_tzs, status, due_date").eq("organisation_id", orgId);
+          setInvoices((invoiceRows.data ?? []) as Array<Record<string, string | number | null>>);
+        } else {
+          setInvoices([]);
+        }
+        const upcoming = (scheduleRows.data ?? []).filter((row) => Number(row.amount_paid) < Number(row.amount_due));
+        if (upcoming.length > 0) {
+          const permission = await Notifications.requestPermissionsAsync();
+          if (permission.granted) {
+            await Notifications.scheduleNotificationAsync({
+              content: {
+                title: "AgriCredit Pro",
+                body: `${upcoming.length} repayment instalment(s) still have an unpaid balance.`,
+              },
+              trigger: null,
+            });
+          }
+        }
       }
     } catch {
       setError("Unable to load this workspace. Check your connection and try again.");
     } finally {
       setLoading(false);
+      setQueueCount(listOfflineCaptures().length);
     }
   }
 
   async function handleSignIn() {
-    if (!email.trim() || !password) {
-      setError("Enter your email address and password.");
+    if (!supabaseConfigured) {
+      setError(copy.missingConfig);
       return;
     }
-
     setLoading(true);
     setError("");
+    const { error: signInError } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    setLoading(false);
+    if (signInError) setError("Sign-in failed. Check your credentials and try again.");
+  }
 
+  async function handleRegister() {
     if (!supabaseConfigured) {
-      setError("Sign-in is unavailable until the Supabase public configuration is provided.");
+      setError(copy.missingConfig);
       return;
     }
-
-    try {
-      const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
-
-      if (signInError) {
-        setError("Sign-in failed. Check your credentials and try again.");
-      }
-    } catch {
-      setError("Unable to sign in. Check your connection and try again.");
-    } finally {
+    setLoading(true);
+    setError("");
+    const { data, error: signUpError } = await supabase.auth.signUp({
+      email: email.trim().toLowerCase(),
+      password,
+      options: { data: { full_name: fullName.trim() } },
+    });
+    if (signUpError) {
       setLoading(false);
+      setError("Unable to create the farmer login.");
+      return;
     }
+    if (!data.session) {
+      setLoading(false);
+      setNotice("Confirm your email, then sign in to finish the farmer account.");
+      return;
+    }
+    const { error: registerError } = await supabase.rpc("register_farmer_account", {
+      p_full_name: fullName.trim(),
+      p_phone: phone.trim() || null,
+      p_preferred_language: locale,
+    });
+    setLoading(false);
+    if (registerError) setError("Unable to create the farmer account.");
+  }
+
+  async function handleReset() {
+    if (!supabaseConfigured) {
+      setError(copy.missingConfig);
+      return;
+    }
+    const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim());
+    if (resetError) setError("Unable to send a password reset email.");
+    else setNotice("If that account exists, a password reset email was sent.");
   }
 
   async function handleSignOut() {
-    setLoading(true);
-    setError("");
-    try {
-      const { error: signOutError } = await supabase.auth.signOut();
-      if (signOutError) {
-        setError("Unable to sign out. Please try again.");
-      }
-    } catch {
-      setError("A connection error occurred while signing out.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function registerFarmerAccount() {
-    if (!farmerName.trim()) {
-      setError("Enter the farmer's full name.");
-      return;
-    }
-
-    setLoading(true);
-    const { error: registerError } = await supabase.rpc("register_farmer_account", {
-      p_full_name: farmerName.trim(),
-      p_phone: null,
-      p_preferred_language: "en",
-    });
-    setLoading(false);
-
-    if (registerError) {
-      setError("Unable to create the farmer account.");
-      return;
-    }
-
-    await loadWorkspace();
-  }
-
-  async function respondToInvitation(invitationId: string, decision: "APPROVED" | "REJECTED") {
-    setError("");
-    const { error: invitationError } = await supabase.rpc("respond_to_bound_farmer_invitation", {
-      p_invitation_id: invitationId,
-      p_decision: decision,
-      p_scopes: [
-        "PROFILE",
-        "FARM_DETAILS",
-        "APPLICATION_STATUS",
-        "LOAN_DETAILS",
-        "REPAYMENT_HISTORY",
-        "CREDIT_PASSPORT",
-      ],
-    });
-
-    if (invitationError) {
-      setError("Unable to respond to this invitation.");
-      return;
-    }
-
-    await loadWorkspace();
-  }
-
-  async function submitFarmerApplication() {
-    if (!selectedLender) {
-      setError("Approve a lender invitation before submitting an application.");
-      return;
-    }
-
-    setLoading(true);
-    setError("");
-    const { error: applicationError } = await supabase.rpc("submit_own_loan_application", {
-      p_organisation_id: selectedLender,
-      p_loan_amount: Number(applicationAmount),
-      p_term_months: Number(applicationTerm),
-      p_interest_rate: Number(applicationRate),
-      p_expected_revenue: Number(applicationRevenue),
-      p_total_expenses: Number(applicationExpenses),
-      p_loan_purpose: applicationPurpose.trim(),
-      p_season: null,
-      p_notes: "Submitted from the mobile farmer portal",
-    });
-    setLoading(false);
-
-    if (applicationError) {
-      setError("Unable to submit this application. Check the figures and the lender link.");
-      return;
-    }
-
-    setApplicationAmount("");
-    setApplicationPurpose("");
-    setSummary("Application submitted. A yield estimate is not a repayment decision.");
+    await supabase.auth.signOut();
   }
 
   async function captureGps() {
@@ -310,88 +340,307 @@ export default function App() {
       setError("Location permission is required to capture farm GPS coordinates.");
       return;
     }
-
     const position = await Location.getCurrentPositionAsync({});
     setGps(`${position.coords.latitude.toFixed(5)}, ${position.coords.longitude.toFixed(5)}`);
   }
 
-  async function captureSeasonalRecord() {
-    await enqueueOfflineCapture({
-      id: `season-${Date.now()}`,
-      kind: "farmer_note",
-      payload: {
-        crop: cropName.trim(),
-        plantingMonth: plantingMonth.trim(),
-        harvestDate: harvestDate.trim(),
-        saleDate: saleDate.trim(),
-        gps: gps.trim() || "GPS unavailable",
-        dateBasis: "ESTIMATED",
-      },
-      createdAt: new Date().toISOString(),
+  async function saveFarm() {
+    const [latitude, longitude] = gps.split(",").map((part) => part.trim());
+    const payload = {
+      name: farmName.trim(),
+      region: region.trim(),
+      district: district.trim(),
+      ward: ward.trim(),
+      village: village.trim(),
+      size: sizeHa.trim(),
+      latitude: latitude ?? "",
+      longitude: longitude ?? "",
+    };
+    if (!supabaseConfigured || !session) {
+      await enqueueOfflineCapture({
+        id: `farm-${Date.now()}`,
+        kind: "farm",
+        payload,
+        createdAt: new Date().toISOString(),
+      });
+      setQueueCount(listOfflineCaptures().length);
+      setNotice(copy.queued);
+      return;
+    }
+    const { error: farmError } = await supabase.rpc("register_own_farm_capture", {
+      p_client_id: `farm-${Date.now()}`,
+      p_name: payload.name,
+      p_region: payload.region || null,
+      p_district: payload.district || null,
+      p_village: payload.village || null,
+      p_size_hectares: payload.size ? Number(payload.size) : null,
+      p_latitude: payload.latitude ? Number(payload.latitude) : null,
+      p_longitude: payload.longitude ? Number(payload.longitude) : null,
+      p_ward: payload.ward || null,
     });
-    setSummary(`${listOfflineCaptures().length} offline capture(s) waiting to sync. Seasonal dates stay estimated until confirmed.`);
+    if (farmError) {
+      await enqueueOfflineCapture({
+        id: `farm-${Date.now()}`,
+        kind: "farm",
+        payload,
+        createdAt: new Date().toISOString(),
+      });
+      setQueueCount(listOfflineCaptures().length);
+      setNotice(copy.queued);
+      return;
+    }
+    setFarmName("");
+    await loadWorkspace();
   }
 
-  async function captureFieldVisit() {
-    await enqueueOfflineCapture({
-      id: `visit-${Date.now()}`,
-      kind: "field_visit",
-      payload: {
-        note: visitNote.trim(),
-        gps: gps.trim() || "GPS unavailable",
-      },
-      createdAt: new Date().toISOString(),
-    });
-    setVisitNote("");
-    setSummary(`${listOfflineCaptures().length} offline capture(s) waiting to sync.`);
-  }
-
-  async function syncCaptures() {
+  async function saveCropCycle() {
+    if (!selectedFarmId) {
+      setError("Register a farm before recording a crop.");
+      return;
+    }
+    const clientId = `crop-${Date.now()}`;
     if (!session) {
-      setError("Sign in before synchronising field captures.");
+      await enqueueOfflineCapture({
+        id: clientId,
+        kind: "crop_cycle",
+        payload: {
+          farmId: selectedFarmId,
+          crop: cropName,
+          season,
+          plantingMonth,
+          harvestDate,
+          saleDate,
+          gps,
+        },
+        createdAt: new Date().toISOString(),
+      });
+      setNotice(copy.queued);
+      setQueueCount(listOfflineCaptures().length);
       return;
     }
-
-    const { data: membership } = await supabase
-      .from("organisation_members")
-      .select("organisation_id")
-      .eq("user_id", session.user.id)
-      .eq("status", "ACTIVE")
-      .limit(1)
-      .maybeSingle();
-
-    if (!membership?.organisation_id) {
-      setError("An active organisation membership is required to synchronise field captures.");
+    const { data: cropId, error: cropError } = await supabase.rpc("add_own_farm_crop_capture", {
+      p_client_id: clientId,
+      p_farm_id: selectedFarmId,
+      p_crop: cropName,
+      p_season: season,
+      p_planted_on: null,
+      p_harvested_on: harvestDate || null,
+      p_yield_kg: null,
+      p_gross_revenue: null,
+      p_production_expenses: null,
+    });
+    if (cropError || !cropId) {
+      await enqueueOfflineCapture({
+        id: clientId,
+        kind: "crop_cycle",
+        payload: { farmId: selectedFarmId, crop: cropName, season, plantingMonth, harvestDate, saleDate },
+        createdAt: new Date().toISOString(),
+      });
+      setNotice(copy.queued);
       return;
     }
+    await supabase.rpc("save_own_crop_cycle_checked", {
+      p_crop_id: cropId,
+      p_planting_month: plantingMonth ? Number(plantingMonth) : null,
+      p_expected_harvest_month: harvestDate ? Number(harvestDate.slice(5, 7)) : null,
+      p_expected_harvest_date: harvestDate || null,
+      p_expected_sale_date: saleDate || null,
+      p_other_income: null,
+      p_existing_obligations: null,
+      p_date_basis: "ESTIMATED",
+      p_seen_updated_at: null,
+    });
+    await loadWorkspace();
+  }
 
+  async function syncQueue() {
+    if (!session) {
+      setError("Sign in before synchronising.");
+      return;
+    }
     const result = await syncOfflineCaptures(async (item) => {
+      if (item.kind === "farm") {
+        const { error: farmError } = await supabase.rpc("register_own_farm_capture", {
+          p_client_id: item.id,
+          p_name: item.payload.name,
+          p_region: item.payload.region || null,
+          p_district: item.payload.district || null,
+          p_village: item.payload.village || null,
+          p_size_hectares: item.payload.size ? Number(item.payload.size) : null,
+          p_latitude: item.payload.latitude ? Number(item.payload.latitude) : null,
+          p_longitude: item.payload.longitude ? Number(item.payload.longitude) : null,
+          p_ward: item.payload.ward || null,
+        });
+        if (farmError) throw new Error(farmError.message);
+        return "accepted";
+      }
+      if (item.kind === "crop_cycle") {
+        const { data: cropId, error: cropError } = await supabase.rpc("add_own_farm_crop_capture", {
+          p_client_id: item.id,
+          p_farm_id: item.payload.farmId,
+          p_crop: item.payload.crop,
+          p_season: item.payload.season || "2027",
+          p_planted_on: null,
+          p_harvested_on: item.payload.harvestDate || null,
+          p_yield_kg: null,
+          p_gross_revenue: null,
+          p_production_expenses: null,
+        });
+        if (cropError || !cropId) throw new Error(cropError?.message ?? "Crop sync failed");
+        const { data: saved } = await supabase.rpc("save_own_crop_cycle_checked", {
+          p_crop_id: cropId,
+          p_planting_month: item.payload.plantingMonth ? Number(item.payload.plantingMonth) : null,
+          p_expected_harvest_month: item.payload.harvestDate ? Number(item.payload.harvestDate.slice(5, 7)) : null,
+          p_expected_harvest_date: item.payload.harvestDate || null,
+          p_expected_sale_date: item.payload.saleDate || null,
+          p_other_income: null,
+          p_existing_obligations: null,
+          p_date_basis: "ESTIMATED",
+          p_seen_updated_at: item.payload.seenUpdatedAt || null,
+        });
+        return saved === "CONFLICT" ? "conflict" : "accepted";
+      }
+      if (!organisationId) throw new Error("An organisation membership is required for field visits.");
       const { error: uploadError } = await supabase.rpc("record_field_capture", {
-        p_organisation_id: membership.organisation_id,
+        p_organisation_id: organisationId,
         p_client_id: item.id,
-        p_kind: item.kind,
+        p_kind: item.kind === "observation" ? "farmer_note" : item.kind,
         p_payload: item.payload,
         p_captured_at: item.createdAt,
       });
-
-      if (uploadError) {
-        throw new Error(uploadError.message);
-      }
+      if (uploadError) throw new Error(uploadError.message);
+      return "accepted";
     });
-
-    setSummary(
-      `${result.accepted} capture(s) accepted. ${result.remaining} still waiting. Newer server records are not overwritten.`,
+    setQueueCount(listOfflineCaptures().length);
+    setNotice(
+      `${result.accepted} accepted. ${result.conflicts} conflict(s). ${result.failed} failed. ${copy.restartSafe}`,
     );
+    if (result.failed > 0) setError(copy.failedSync);
+    await loadWorkspace();
   }
 
-  const lenderActions = useMemo(
-    () => ({
-      review: canReviewApplications(role),
-      register: canRegisterFarmers(role),
-      repay: canRecordRepayments(role),
-    }),
-    [role],
-  );
+  async function respond(invitationId: string, decision: "APPROVED" | "REJECTED") {
+    if (decision === "APPROVED" && selectedScopes.length === 0) {
+      setError("Select at least one permission before approving.");
+      return;
+    }
+    const { error: invitationError } = await supabase.rpc("respond_to_bound_farmer_invitation", {
+      p_invitation_id: invitationId,
+      p_decision: decision,
+      p_scopes: selectedScopes,
+    });
+    if (invitationError) setError("Unable to respond to this invitation.");
+    else await loadWorkspace();
+  }
+
+  async function submitApplication() {
+    if (!selectedLender) {
+      setError("Approve a lender invitation before submitting an application.");
+      return;
+    }
+    const { error: applicationError } = await supabase.rpc("submit_own_loan_application", {
+      p_organisation_id: selectedLender,
+      p_loan_amount: Number(applicationAmount),
+      p_term_months: Number(applicationTerm),
+      p_interest_rate: Number(applicationRate),
+      p_expected_revenue: Number(applicationRevenue),
+      p_total_expenses: Number(applicationExpenses),
+      p_loan_purpose: applicationPurpose.trim(),
+      p_season: season,
+      p_notes: "Submitted from the mobile farmer portal",
+    });
+    if (applicationError) setError("Unable to submit this application.");
+    else {
+      setNotice("Application submitted. The server recalculates repayment coverage.");
+      await loadWorkspace();
+    }
+  }
+
+  async function uploadDocument(fromCamera: boolean) {
+    const uploadable = await supabase.rpc("list_my_uploadable_applications");
+    const application = Array.isArray(uploadable.data) ? uploadable.data[0] : null;
+    if (!application) {
+      setError("Submit an application before uploading a document.");
+      return;
+    }
+    let uri = "";
+    let name = "document.jpg";
+    let mime = "image/jpeg";
+    let size = 0;
+    if (fromCamera) {
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        setError("Camera permission is required to photograph a document.");
+        return;
+      }
+      const photo = await ImagePicker.launchCameraAsync({ quality: 0.7 });
+      if (photo.canceled || !photo.assets[0]) return;
+      uri = photo.assets[0].uri;
+      size = photo.assets[0].fileSize ?? 0;
+    } else {
+      const picked = await DocumentPicker.getDocumentAsync({
+        type: ["application/pdf", "image/jpeg", "image/png", "image/webp"],
+        copyToCacheDirectory: true,
+      });
+      if (picked.canceled || !picked.assets[0]) return;
+      uri = picked.assets[0].uri;
+      name = picked.assets[0].name;
+      mime = picked.assets[0].mimeType ?? "application/pdf";
+      size = picked.assets[0].size ?? 0;
+    }
+    if (size > 5 * 1024 * 1024) {
+      setError("Upload a file smaller than 5 MB.");
+      return;
+    }
+    const path = `${application.organisation_id}/${application.application_id}/${Date.now()}-${name.replace(/[^A-Za-z0-9._-]+/g, "-")}`;
+    const fileResponse = await fetch(uri);
+    const blob = await fileResponse.blob();
+    const uploaded = await supabase.storage.from("application-documents").upload(path, blob, { contentType: mime });
+    if (uploaded.error) {
+      setError("The document could not be stored. Existing records were not changed.");
+      return;
+    }
+    const registered = await supabase.rpc("register_application_document", {
+      p_application_id: application.application_id,
+      p_document_type: fromCamera ? "FARM_RECORD" : "OTHER",
+      p_file_name: name,
+      p_mime_type: mime,
+      p_byte_size: size || blob.size,
+      p_storage_path: path,
+    });
+    if (registered.error) setError("The document was stored but could not be registered.");
+    else setNotice("Document uploaded to the private application folder.");
+  }
+
+  async function reviewApplication(applicationId: number, decision: "APPROVED" | "REJECTED" | "NEEDS_INFORMATION") {
+    const { error: reviewError } = await supabase.rpc("review_loan_application", {
+      p_application_id: applicationId,
+      p_decision: decision,
+      p_comment: reviewComment.trim() || (decision === "APPROVED" ? "Reviewed on mobile" : null),
+      p_override_justification: null,
+    });
+    if (reviewError) setError(reviewError.message);
+    else await loadWorkspace();
+  }
+
+  async function recordPayment() {
+    const { error: paymentError } = await supabase.rpc("record_loan_payment", {
+      p_schedule_id: Number(selectedScheduleId),
+      p_amount: Number(paymentAmount),
+      p_payment_date: new Date().toISOString().slice(0, 10),
+      p_payment_method: "Mobile money",
+      p_reference: null,
+      p_notes: "Recorded from the mobile lender workspace",
+    });
+    if (paymentError) setError(paymentError.message);
+    else await loadWorkspace();
+  }
+
+  const portfolio = useMemo(() => {
+    const outstanding = schedule.reduce((sum, row) => sum + Math.max(Number(row.amount_due) - Number(row.amount_paid), 0), 0);
+    const overdue = schedule.filter((row) => String(row.due_date) < new Date().toISOString().slice(0, 10) && Number(row.amount_paid) < Number(row.amount_due));
+    return { outstanding, overdue: overdue.length, active: lenderLoans.filter((loan) => loan.status === "ACTIVE").length };
+  }, [schedule, lenderLoans]);
 
   if (checkingSession) {
     return (
@@ -406,228 +655,233 @@ export default function App() {
   return (
     <SafeAreaView style={styles.screen}>
       <StatusBar style="dark" />
-      <KeyboardAvoidingView
-        style={styles.keyboard}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
-        <ScrollView contentContainerStyle={styles.content}>
-          <View style={styles.brandMark}>
-            <Text style={styles.brandInitial}>A</Text>
+      <KeyboardAvoidingView style={styles.keyboard} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <ScrollView contentContainerStyle={[styles.content, tablet && styles.tablet]}>
+          <Text style={styles.brand}>{copy.brand}</Text>
+          <Text style={styles.tagline}>{copy.tagline}</Text>
+          <View style={styles.row}>
+            <Pressable style={styles.chip} onPress={() => void changeLocale("en")}><Text>{copy.english}</Text></Pressable>
+            <Pressable style={styles.chip} onPress={() => void changeLocale("sw")}><Text>{copy.swahili}</Text></Pressable>
           </View>
-          <Text style={styles.brand}>AgriCredit Pro</Text>
-          <Text style={styles.tagline}>
-            Agricultural lending, wherever work takes you.
-          </Text>
 
-          {session ? (
+          {!session ? (
             <View style={styles.card}>
-              <Text style={styles.heading}>
-                {workspace === "farmer"
-                  ? "Farmer portal"
-                  : workspace === "lender"
-                    ? "Lender workspace"
-                    : workspace === "platform"
-                      ? "Platform administration"
-                      : "Account setup"}
-              </Text>
-              <Text style={styles.account}>{session.user.email}</Text>
-              <Text style={styles.notice}>{summary}</Text>
-
-              {workspace === "onboarding" && (
+              <Text style={styles.heading}>{authMode === "register" ? copy.register : authMode === "reset" ? copy.resetPassword : copy.signIn}</Text>
+              {authMode === "register" ? (
                 <>
-                  <Text style={styles.label}>Farmer full name</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={farmerName}
-                    onChangeText={setFarmerName}
-                    placeholder="Independent farmer name"
-                  />
-                  <Pressable style={styles.button} onPress={() => void registerFarmerAccount()}>
-                    <Text style={styles.buttonText}>Create farmer account</Text>
-                  </Pressable>
+                  <Field label={copy.fullName} value={fullName} onChange={setFullName} />
+                  <Field label={copy.phone} value={phone} onChange={setPhone} />
                 </>
-              )}
-
-              {workspace === "lender" && (
-                <>
-                  <Text style={styles.notice}>
-                    {lenderActions.register
-                      ? "You can register farmers and capture field visits."
-                      : "Your role can view records but cannot register farmers."}
-                    {lenderActions.review
-                      ? " Application review is available."
-                      : ""}
-                    {lenderActions.repay
-                      ? " Repayment recording is available."
-                      : ""}
-                  </Text>
-                  <Text style={styles.notice}>
-                    Portfolio figures stay inside your organisation role. Offline field captures sync only after the server accepts them. Portfolio monitoring, including PAR30, stays on the lender workspace and is not shown to farmers.
-                  </Text>
-                  <Text style={styles.label}>Field visit note</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={visitNote}
-                    onChangeText={setVisitNote}
-                    placeholder="Crop condition, GPS notes"
-                  />
-                  <Text style={styles.label}>GPS coordinates</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={gps}
-                    onChangeText={setGps}
-                    placeholder="-8.9000, 33.4500"
-                  />
-                  <Pressable style={styles.secondaryButton} onPress={() => void captureGps()}>
-                    <Text style={styles.secondaryButtonText}>Capture current GPS</Text>
-                  </Pressable>
-                  <Pressable style={styles.button} onPress={() => void captureFieldVisit()}>
-                    <Text style={styles.buttonText}>Save offline field visit</Text>
-                  </Pressable>
-                  <Pressable style={styles.secondaryButton} onPress={() => void syncCaptures()}>
-                    <Text style={styles.secondaryButtonText}>Sync offline captures</Text>
-                  </Pressable>
-                </>
-              )}
-
-              {workspace === "farmer" && (
-                <>
-                  <Text style={styles.notice}>
-                    Loan amounts appear only with LOAN_DETAILS consent. Credit
-                    Passport totals use authorised organisation links only.
-                    A lender relationship starts only after you approve it.
-                  </Text>
-                  {invitations.map((invitation) => (
-                    <View key={invitation.invitation_id} style={styles.card}>
-                      <Text style={styles.heading}>{invitation.organisation_name}</Text>
-                      <Text style={styles.notice}>
-                        Review this request before sharing profile, farm, loan, or repayment information.
-                      </Text>
-                      <Pressable
-                        style={styles.button}
-                        onPress={() =>
-                          void respondToInvitation(invitation.invitation_id, "APPROVED")
-                        }
-                      >
-                        <Text style={styles.buttonText}>Approve invitation</Text>
-                      </Pressable>
-                      <Pressable
-                        style={styles.secondaryButton}
-                        onPress={() =>
-                          void respondToInvitation(invitation.invitation_id, "REJECTED")
-                        }
-                      >
-                        <Text style={styles.secondaryButtonText}>Reject invitation</Text>
-                      </Pressable>
-                    </View>
-                  ))}
-                  <Text style={styles.heading}>Apply to a linked lender</Text>
-                  <Text style={styles.notice}>
-                    Applications go only to a lender you have approved. The server
-                    recalculates repayment coverage. A yield probability is not stored.
-                  </Text>
-                  {linkedLenders.map((lender) => (
-                    <Pressable
-                      key={lender.organisation_id}
-                      style={styles.secondaryButton}
-                      onPress={() => setSelectedLender(lender.organisation_id)}
-                    >
-                      <Text style={styles.secondaryButtonText}>
-                        {selectedLender === lender.organisation_id ? "Selected: " : "Choose: "}
-                        {lender.organisation_name}
-                      </Text>
-                    </Pressable>
-                  ))}
-                  <TextInput style={styles.input} value={applicationAmount} onChangeText={setApplicationAmount} placeholder="Requested amount" keyboardType="numeric" />
-                  <TextInput style={styles.input} value={applicationTerm} onChangeText={setApplicationTerm} placeholder="Term in months" keyboardType="numeric" />
-                  <TextInput style={styles.input} value={applicationRate} onChangeText={setApplicationRate} placeholder="Annual interest rate" keyboardType="numeric" />
-                  <TextInput style={styles.input} value={applicationPurpose} onChangeText={setApplicationPurpose} placeholder="Loan purpose" />
-                  <TextInput style={styles.input} value={applicationRevenue} onChangeText={setApplicationRevenue} placeholder="Expected gross revenue" keyboardType="numeric" />
-                  <TextInput style={styles.input} value={applicationExpenses} onChangeText={setApplicationExpenses} placeholder="Production expenses" keyboardType="numeric" />
-                  <Pressable style={styles.button} onPress={() => void submitFarmerApplication()}>
-                    <Text style={styles.buttonText}>Submit application</Text>
-                  </Pressable>
-                  <Text style={styles.heading}>Seasonal repayment</Text>
-                  <Text style={styles.notice}>
-                    Record planting and harvest timing with your farm records. A repayment due before the expected sale is a timing risk. Estimated dates stay labelled until they are confirmed. Maelezo haya ni ya msimu: malipo kabla ya mauzo ni hatari ya muda.
-                  </Text>
-                  <TextInput style={styles.input} value={cropName} onChangeText={setCropName} placeholder="Crop, for example Mahindi" />
-                  <TextInput style={styles.input} value={plantingMonth} onChangeText={setPlantingMonth} placeholder="Planting month 1-12" keyboardType="numeric" />
-                  <TextInput style={styles.input} value={harvestDate} onChangeText={setHarvestDate} placeholder="Expected harvest date YYYY-MM-DD" />
-                  <TextInput style={styles.input} value={saleDate} onChangeText={setSaleDate} placeholder="Expected sale date YYYY-MM-DD" />
-                  <Pressable style={styles.secondaryButton} onPress={() => void captureSeasonalRecord()}>
-                    <Text style={styles.secondaryButtonText}>Save seasonal dates offline</Text>
-                  </Pressable>
-                </>
-              )}
-
-              {error ? (
-                <Text accessibilityRole="alert" style={styles.error}>
-                  {error}
-                </Text>
               ) : null}
-
-              <Pressable
-                style={[styles.button, loading && styles.buttonDisabled]}
-                onPress={handleSignOut}
-                disabled={loading}
-              >
-                {loading ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.buttonText}>Sign out</Text>
-                )}
+              <Field label={copy.email} value={email} onChange={setEmail} />
+              {authMode !== "reset" ? <Field label={copy.password} value={password} onChange={setPassword} secret /> : null}
+              {error ? <Text style={styles.error}>{error}</Text> : null}
+              {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+              <Pressable style={styles.button} onPress={() => void (authMode === "register" ? handleRegister() : authMode === "reset" ? handleReset() : handleSignIn())}>
+                <Text style={styles.buttonText}>{authMode === "register" ? copy.register : authMode === "reset" ? copy.resetPassword : copy.signIn}</Text>
+              </Pressable>
+              <Pressable style={styles.secondaryButton} onPress={() => setAuthMode(authMode === "signin" ? "register" : "signin")}>
+                <Text style={styles.secondaryButtonText}>{authMode === "signin" ? copy.register : copy.signIn}</Text>
+              </Pressable>
+              <Pressable style={styles.secondaryButton} onPress={() => setAuthMode("reset")}>
+                <Text style={styles.secondaryButtonText}>{copy.resetPassword}</Text>
               </Pressable>
             </View>
           ) : (
             <View style={styles.card}>
-              <Text style={styles.heading}>Welcome back</Text>
-              <Text style={styles.muted}>
-                Sign in with your AgriCredit Pro account.
+              <Text style={styles.heading}>
+                {workspace === "farmer" ? copy.farmerHome : workspace === "lender" ? copy.lenderHome : workspace === "platform" ? "Platform administration" : "Account setup"}
               </Text>
-              <Text style={styles.label}>Email address</Text>
-              <TextInput
-                style={styles.input}
-                value={email}
-                onChangeText={setEmail}
-                placeholder="you@example.com"
-                placeholderTextColor="#89938D"
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoCorrect={false}
-                textContentType="emailAddress"
-                editable={!loading}
-              />
-              <Text style={styles.label}>Password</Text>
-              <TextInput
-                style={styles.input}
-                value={password}
-                onChangeText={setPassword}
-                placeholder="Enter your password"
-                placeholderTextColor="#89938D"
-                secureTextEntry
-                autoCapitalize="none"
-                textContentType="password"
-                editable={!loading}
-                onSubmitEditing={handleSignIn}
-                returnKeyType="go"
-              />
-              {error ? (
-                <Text accessibilityRole="alert" style={styles.error}>
-                  {error}
-                </Text>
+              <Text style={styles.account}>{session.user.email}</Text>
+              {loading ? <ActivityIndicator color="#16794B" /> : null}
+              {error ? <Text style={styles.error}>{error}</Text> : null}
+              {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+
+              {workspace === "onboarding" ? (
+                <>
+                  <Field label={copy.fullName} value={fullName} onChange={setFullName} />
+                  <Pressable style={styles.button} onPress={() => void handleRegister()}><Text style={styles.buttonText}>{copy.register}</Text></Pressable>
+                </>
               ) : null}
-              <Pressable
-                style={[styles.button, loading && styles.buttonDisabled]}
-                onPress={handleSignIn}
-                disabled={loading}
-              >
-                {loading ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.buttonText}>Sign in</Text>
-                )}
-              </Pressable>
+
+              {workspace === "farmer" ? (
+                <>
+                  <Tabs
+                    items={[
+                      ["home", copy.farmerHome],
+                      ["farms", copy.farms],
+                      ["loans", copy.loans],
+                      ["links", copy.links],
+                      ["more", copy.more],
+                    ]}
+                    value={farmerTab}
+                    onChange={(value) => setFarmerTab(value as FarmerTab)}
+                  />
+                  {farmerTab === "home" ? (
+                    <>
+                      <Text style={styles.notice}>{copy.consentNote}</Text>
+                      <Text style={styles.notice}>{farms.length} farm(s) · {loans.length} loan(s) · {queueCount} queued</Text>
+                      <Text style={styles.notice}>{copy.timingRisk} {copy.estimated}</Text>
+                    </>
+                  ) : null}
+                  {farmerTab === "farms" ? (
+                    <>
+                      {farms.map((farm) => (
+                        <Pressable key={String(farm.id)} style={styles.secondaryButton} onPress={() => setSelectedFarmId(String(farm.id))}>
+                          <Text style={styles.secondaryButtonText}>{selectedFarmId === String(farm.id) ? "Selected: " : ""}{String(farm.name)} · {String(farm.region ?? "")}</Text>
+                        </Pressable>
+                      ))}
+                      {crops.map((crop) => (
+                        <Text key={String(crop.id)} style={styles.notice}>
+                          {String(crop.crop)} · harvest {String(crop.expected_harvest_date ?? "not recorded")} · sale {String(crop.expected_sale_date ?? "not recorded")} · {String(crop.date_basis ?? "ESTIMATED")}
+                        </Text>
+                      ))}
+                      <Field label="Farm name" value={farmName} onChange={setFarmName} />
+                      <Field label="Region" value={region} onChange={setRegion} />
+                      <Field label="District" value={district} onChange={setDistrict} />
+                      <Field label="Ward" value={ward} onChange={setWard} />
+                      <Field label="Village" value={village} onChange={setVillage} />
+                      <Field label="Size hectares" value={sizeHa} onChange={setSizeHa} />
+                      <Field label="GPS" value={gps} onChange={setGps} />
+                      <Pressable style={styles.secondaryButton} onPress={() => void captureGps()}><Text style={styles.secondaryButtonText}>{copy.captureGps}</Text></Pressable>
+                      <Pressable style={styles.button} onPress={() => void saveFarm()}><Text style={styles.buttonText}>{copy.save}</Text></Pressable>
+                      <Field label="Crop" value={cropName} onChange={setCropName} />
+                      <Field label="Season" value={season} onChange={setSeason} />
+                      <Field label="Planting month" value={plantingMonth} onChange={setPlantingMonth} />
+                      <Field label="Expected harvest YYYY-MM-DD" value={harvestDate} onChange={setHarvestDate} />
+                      <Field label="Expected sale YYYY-MM-DD" value={saleDate} onChange={setSaleDate} />
+                      <Pressable style={styles.button} onPress={() => void saveCropCycle()}><Text style={styles.buttonText}>Save crop cycle</Text></Pressable>
+                    </>
+                  ) : null}
+                  {farmerTab === "loans" ? (
+                    <>
+                      <Text style={styles.notice}>{copy.yieldNote}</Text>
+                      {applications.map((item) => <Text key={String(item.application_id)} style={styles.notice}>{String(item.organisation_name)} · {String(item.workflow_status)}</Text>)}
+                      {loans.map((item) => <Text key={String(item.loan_id)} style={styles.notice}>{String(item.organisation_name)} · {formatTzs(Number(item.principal ?? 0), locale)} · {String(item.status)}</Text>)}
+                      {repayments.map((item, index) => <Text key={`${item.loan_id}-${index}`} style={styles.notice}>Due {String(item.due_date)} · {formatTzs(Number(item.amount_due ?? 0), locale)}</Text>)}
+                      {linkedLenders.map((lender) => (
+                        <Pressable key={lender.organisation_id} style={styles.secondaryButton} onPress={() => setSelectedLender(lender.organisation_id)}>
+                          <Text style={styles.secondaryButtonText}>{selectedLender === lender.organisation_id ? "Selected: " : ""}{lender.organisation_name}</Text>
+                        </Pressable>
+                      ))}
+                      <Field label="Amount" value={applicationAmount} onChange={setApplicationAmount} />
+                      <Field label="Term months" value={applicationTerm} onChange={setApplicationTerm} />
+                      <Field label="Interest rate" value={applicationRate} onChange={setApplicationRate} />
+                      <Field label="Purpose" value={applicationPurpose} onChange={setApplicationPurpose} />
+                      <Field label="Expected revenue" value={applicationRevenue} onChange={setApplicationRevenue} />
+                      <Field label="Expenses" value={applicationExpenses} onChange={setApplicationExpenses} />
+                      <Pressable style={styles.button} onPress={() => void submitApplication()}><Text style={styles.buttonText}>Submit application</Text></Pressable>
+                    </>
+                  ) : null}
+                  {farmerTab === "links" ? (
+                    <>
+                      <Text style={styles.notice}>{copy.consentNote}</Text>
+                      {SCOPES.map((scope) => (
+                        <Pressable key={scope} style={styles.chip} onPress={() => setSelectedScopes((current) => current.includes(scope) ? current.filter((item) => item !== scope) : [...current, scope])}>
+                          <Text>{selectedScopes.includes(scope) ? "Selected: " : ""}{scope}</Text>
+                        </Pressable>
+                      ))}
+                      {invitations.map((invitation) => (
+                        <View key={invitation.invitation_id}>
+                          <Text style={styles.heading}>{invitation.organisation_name}</Text>
+                          <Pressable style={styles.button} onPress={() => void respond(invitation.invitation_id, "APPROVED")}><Text style={styles.buttonText}>{copy.approve}</Text></Pressable>
+                          <Pressable style={styles.secondaryButton} onPress={() => void respond(invitation.invitation_id, "REJECTED")}><Text style={styles.secondaryButtonText}>{copy.reject}</Text></Pressable>
+                        </View>
+                      ))}
+                    </>
+                  ) : null}
+                  {farmerTab === "more" ? (
+                    <>
+                      <Field label={copy.fullName} value={fullName} onChange={setFullName} />
+                      <Field label={copy.phone} value={phone} onChange={setPhone} />
+                      <Pressable style={styles.button} onPress={() => void supabase.rpc("update_own_farmer_profile", { p_full_name: fullName, p_phone: phone, p_preferred_language: locale }).then(() => setNotice("Profile saved."))}><Text style={styles.buttonText}>{copy.profile}</Text></Pressable>
+                      <Pressable style={styles.secondaryButton} onPress={() => void uploadDocument(false)}><Text style={styles.secondaryButtonText}>{copy.documents}</Text></Pressable>
+                      <Pressable style={styles.secondaryButton} onPress={() => void uploadDocument(true)}><Text style={styles.secondaryButtonText}>Photograph document</Text></Pressable>
+                      {notifications.map((item) => <Text key={item.id} style={styles.notice}>{item.title}: {item.body}</Text>)}
+                      <Text style={styles.notice}>{copy.offline}: {queueCount}. {copy.restartSafe}</Text>
+                      <Pressable style={styles.button} onPress={() => void syncQueue()}><Text style={styles.buttonText}>{copy.sync}</Text></Pressable>
+                      <Pressable style={styles.secondaryButton} onPress={() => void retryFailedCaptures().then(() => syncQueue())}><Text style={styles.secondaryButtonText}>Retry failed sync</Text></Pressable>
+                    </>
+                  ) : null}
+                </>
+              ) : null}
+
+              {workspace === "lender" ? (
+                <>
+                  <Tabs
+                    items={[
+                      ["home", copy.lenderHome],
+                      ["farmers", copy.farmers],
+                      ["applications", copy.applications],
+                      ["portfolio", copy.portfolio],
+                      ["more", copy.more],
+                    ]}
+                    value={lenderTab}
+                    onChange={(value) => setLenderTab(value as LenderTab)}
+                  />
+                  <Text style={styles.notice}>{copy.synthetic}</Text>
+                  {lenderTab === "home" ? (
+                    <Text style={styles.notice}>
+                      Role {role}. {lenderFarmers.length} farmer(s). {portfolio.active} active loan(s). Outstanding {formatTzs(portfolio.outstanding, locale)}. {portfolio.overdue} overdue instalment(s).
+                    </Text>
+                  ) : null}
+                  {lenderTab === "farmers" ? lenderFarmers.map((farmer) => (
+                    <Text key={String(farmer.id)} style={styles.notice}>{String(farmer.full_name)} · {String(farmer.region)} · {String(farmer.primary_crop ?? "")}</Text>
+                  )) : null}
+                  {lenderTab === "applications" ? (
+                    <>
+                      <Text style={styles.notice}>{copy.yieldNote} Underwriting yield notes stay hidden from farmers.</Text>
+                      <Field label="Review comment" value={reviewComment} onChange={setReviewComment} />
+                      {lenderApplications.map((application) => (
+                        <View key={String(application.id)}>
+                          <Text style={styles.notice}>Application {String(application.id)} · {formatTzs(Number(application.loan_amount ?? 0), locale)} · {String(application.workflow_status)} · coverage {String(application.repayment_coverage ?? "n/a")}</Text>
+                          {canReviewApplications(role) ? (
+                            <>
+                              <Pressable style={styles.button} onPress={() => void reviewApplication(Number(application.id), "APPROVED")}><Text style={styles.buttonText}>{copy.approve}</Text></Pressable>
+                              <Pressable style={styles.secondaryButton} onPress={() => void reviewApplication(Number(application.id), "REJECTED")}><Text style={styles.secondaryButtonText}>{copy.reject}</Text></Pressable>
+                            </>
+                          ) : null}
+                        </View>
+                      ))}
+                    </>
+                  ) : null}
+                  {lenderTab === "portfolio" ? (
+                    <>
+                      {lenderLoans.map((loan) => <Text key={String(loan.id)} style={styles.notice}>Loan {String(loan.id)} · {formatTzs(Number(loan.principal ?? 0), locale)} · {String(loan.status)}</Text>)}
+                      {schedule.map((row) => (
+                        <Pressable key={String(row.id)} style={styles.secondaryButton} onPress={() => setSelectedScheduleId(String(row.id))}>
+                          <Text style={styles.secondaryButtonText}>{selectedScheduleId === String(row.id) ? "Selected: " : ""}Due {String(row.due_date)} · unpaid {formatTzs(Math.max(Number(row.amount_due) - Number(row.amount_paid), 0), locale)}</Text>
+                        </Pressable>
+                      ))}
+                      {canRecordRepayments(role) ? (
+                        <>
+                          <Field label="Payment amount" value={paymentAmount} onChange={setPaymentAmount} />
+                          <Pressable style={styles.button} onPress={() => void recordPayment()}><Text style={styles.buttonText}>{copy.repayments}</Text></Pressable>
+                        </>
+                      ) : <Text style={styles.notice}>Your role cannot record repayments.</Text>}
+                    </>
+                  ) : null}
+                  {lenderTab === "more" ? (
+                    <>
+                      <Text style={styles.notice}>{canRegisterFarmers(role) ? "You can capture field visits." : "Your role can view records."}</Text>
+                      <Field label="Field observation" value={visitNote} onChange={setVisitNote} />
+                      <Field label="GPS" value={gps} onChange={setGps} />
+                      <Pressable style={styles.secondaryButton} onPress={() => void captureGps()}><Text style={styles.secondaryButtonText}>{copy.captureGps}</Text></Pressable>
+                      <Pressable style={styles.button} onPress={() => void enqueueOfflineCapture({ id: `visit-${Date.now()}`, kind: "field_visit", payload: { note: visitNote, gps }, createdAt: new Date().toISOString() }).then(() => { setVisitNote(""); setQueueCount(listOfflineCaptures().length); setNotice(copy.queued); })}><Text style={styles.buttonText}>Save offline visit</Text></Pressable>
+                      <Pressable style={styles.secondaryButton} onPress={() => void syncQueue()}><Text style={styles.secondaryButtonText}>{copy.sync}</Text></Pressable>
+                      <Text style={styles.heading}>{copy.team}</Text>
+                      {members.map((member) => <Text key={String(member.user_id)} style={styles.notice}>{String(member.role)} · {String(member.status)}</Text>)}
+                      <Text style={styles.heading}>{copy.billing}</Text>
+                      {entitlements.slice(0, 6).map((item, index) => <Text key={`${item.feature_key}-${index}`} style={styles.notice}>{String(item.plan_id)} · {String(item.feature_key)} · {String(item.status)}</Text>)}
+                      {role === "ORG_ADMIN" ? invoices.map((invoice) => <Text key={String(invoice.id)} style={styles.notice}>{formatTzs(Number(invoice.amount_tzs ?? 0), locale)} · {String(invoice.status)}</Text>) : <Text style={styles.notice}>{copy.billingHidden}</Text>}
+                    </>
+                  ) : null}
+                </>
+              ) : null}
+
+              {workspace === "platform" ? <Text style={styles.notice}>Platform administration stays on the web app. Lender financial records are not shown here.</Text> : null}
+
+              <Pressable style={styles.button} onPress={() => void handleSignOut()}><Text style={styles.buttonText}>{copy.signOut}</Text></Pressable>
             </View>
           )}
         </ScrollView>
@@ -636,98 +890,48 @@ export default function App() {
   );
 }
 
+function Field({ label, value, onChange, secret }: { label: string; value: string; onChange: (value: string) => void; secret?: boolean }) {
+  return (
+    <View>
+      <Text style={styles.label}>{label}</Text>
+      <TextInput style={styles.input} value={value} onChangeText={onChange} secureTextEntry={secret} autoCapitalize="none" />
+    </View>
+  );
+}
+
+function Tabs({ items, value, onChange }: { items: Array<[string, string]>; value: string; onChange: (value: string) => void }) {
+  return (
+    <View style={styles.row}>
+      {items.map(([key, label]) => (
+        <Pressable key={key} style={[styles.chip, value === key && styles.chipActive]} onPress={() => onChange(key)}>
+          <Text>{label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#F3F7F4" },
   keyboard: { flex: 1 },
-  content: {
-    width: "100%",
-    maxWidth: 440,
-    alignSelf: "center",
-    paddingHorizontal: 24,
-    paddingVertical: 32,
-  },
-  brandMark: {
-    width: 58,
-    height: 58,
-    borderRadius: 18,
-    backgroundColor: "#16794B",
-    alignItems: "center",
-    justifyContent: "center",
-    alignSelf: "center",
-    marginBottom: 14,
-  },
-  brandInitial: { color: "#FFFFFF", fontSize: 30, fontWeight: "800" },
-  brand: {
-    fontSize: 27,
-    fontWeight: "800",
-    color: "#173B2B",
-    textAlign: "center",
-  },
-  tagline: {
-    fontSize: 14,
-    color: "#66756C",
-    textAlign: "center",
-    marginTop: 8,
-    marginBottom: 30,
-  },
-  card: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 20,
-    padding: 24,
-    borderWidth: 1,
-    borderColor: "#E3EBE5",
-  },
-  heading: {
-    fontSize: 23,
-    fontWeight: "700",
-    color: "#173B2B",
-    marginBottom: 7,
-  },
-  muted: { color: "#718078", fontSize: 14, marginBottom: 22 },
-  label: {
-    color: "#304B3C",
-    fontWeight: "600",
-    fontSize: 13,
-    marginBottom: 8,
-    marginTop: 15,
-  },
-  input: {
-    height: 51,
-    borderWidth: 1,
-    borderColor: "#D9E3DC",
-    borderRadius: 11,
-    paddingHorizontal: 14,
-    color: "#20372B",
-    fontSize: 15,
-    backgroundColor: "#FFFFFF",
-  },
-  button: {
-    height: 52,
-    backgroundColor: "#16794B",
-    borderRadius: 11,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 25,
-  },
-  secondaryButton: {
-    height: 52,
-    borderRadius: 11,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 12,
-    borderWidth: 1,
-    borderColor: "#D9E3DC",
-  },
-  buttonDisabled: { opacity: 0.65 },
+  content: { width: "100%", maxWidth: 440, alignSelf: "center", paddingHorizontal: 20, paddingVertical: 28 },
+  tablet: { maxWidth: 860 },
+  brand: { fontSize: 27, fontWeight: "800", color: "#173B2B", textAlign: "center" },
+  tagline: { fontSize: 14, color: "#66756C", textAlign: "center", marginTop: 8, marginBottom: 16 },
+  card: { backgroundColor: "#FFFFFF", borderRadius: 20, padding: 20, borderWidth: 1, borderColor: "#E3EBE5" },
+  heading: { fontSize: 22, fontWeight: "700", color: "#173B2B", marginBottom: 7 },
+  muted: { color: "#718078", fontSize: 14, marginTop: 12 },
+  label: { color: "#304B3C", fontWeight: "600", fontSize: 13, marginBottom: 8, marginTop: 12 },
+  input: { height: 48, borderWidth: 1, borderColor: "#D9E3DC", borderRadius: 11, paddingHorizontal: 14, color: "#20372B", backgroundColor: "#FFFFFF" },
+  button: { minHeight: 48, backgroundColor: "#16794B", borderRadius: 11, alignItems: "center", justifyContent: "center", marginTop: 14, paddingHorizontal: 12 },
+  secondaryButton: { minHeight: 48, borderRadius: 11, alignItems: "center", justifyContent: "center", marginTop: 10, borderWidth: 1, borderColor: "#D9E3DC", paddingHorizontal: 12 },
   buttonText: { color: "#FFFFFF", fontSize: 16, fontWeight: "700" },
-  secondaryButtonText: { color: "#173B2B", fontSize: 16, fontWeight: "700" },
-  error: { color: "#B42318", fontSize: 13, marginTop: 14 },
+  secondaryButtonText: { color: "#173B2B", fontSize: 15, fontWeight: "700" },
+  error: { color: "#B42318", fontSize: 13, marginTop: 12 },
   account: { color: "#173B2B", fontWeight: "600", fontSize: 15, marginTop: 5 },
-  notice: { color: "#66756C", fontSize: 13, lineHeight: 20, marginTop: 18 },
-  loadingScreen: {
-    flex: 1,
-    backgroundColor: "#F3F7F4",
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  notice: { color: "#66756C", fontSize: 13, lineHeight: 20, marginTop: 10 },
+  loadingScreen: { flex: 1, backgroundColor: "#F3F7F4", alignItems: "center", justifyContent: "center" },
+  row: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
+  chip: { borderWidth: 1, borderColor: "#D9E3DC", borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: "#F7F4EC" },
+  chipActive: { backgroundColor: "#E5F2EA" },
 });

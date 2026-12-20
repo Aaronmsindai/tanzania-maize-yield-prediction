@@ -8,10 +8,21 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.agricreditpro.mobile"
+      "bundleIdentifier": "com.agricreditpro.mobile",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Allow AgriCredit Pro to photograph farm documents.",
+        "NSPhotoLibraryUsageDescription": "Allow AgriCredit Pro to attach farm document photographs.",
+        "NSLocationWhenInUseUsageDescription": "Allow AgriCredit Pro to capture farm GPS coordinates during field visits."
+      }
     },
     "android": {
       "package": "com.agricreditpro.mobile",
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "CAMERA",
+        "POST_NOTIFICATIONS"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -25,10 +36,24 @@
     },
     "plugins": [
       "expo-secure-store",
+      "expo-document-picker",
       [
         "expo-location",
         {
           "locationWhenInUsePermission": "Allow AgriCredit Pro to capture farm GPS coordinates during field visits."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow AgriCredit Pro to attach farm document photographs.",
+          "cameraPermission": "Allow AgriCredit Pro to photograph farm documents."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "sounds": []
         }
       ]
     ]

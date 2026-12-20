@@ -42,3 +42,14 @@ GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
 GRANT USAGE ON SCHEMA extensions TO anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, service_role;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA extensions TO anon, authenticated, service_role;
+
+-- Local pgTAP tests call plan() without a schema prefix.
+-- This setting is for local PostgreSQL only and is not a hosted migration.
+DO $$
+BEGIN
+    EXECUTE format(
+        'ALTER DATABASE %I SET search_path TO public, extensions, auth',
+        current_database()
+    );
+END
+$$;
