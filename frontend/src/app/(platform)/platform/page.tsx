@@ -31,7 +31,7 @@ async function PlatformAdminContent() {
   const links = [
     { href: "/platform/billing", label: "Subscription billing" },
     ...(account?.hasActiveOrganisationMembership
-      ? [{ href: "/", label: copy.openWorkspace }]
+      ? [{ href: "/workspace", label: copy.openWorkspace }]
       : []),
     ...(account?.hasFarmerAccount
       ? [{ href: "/farmer", label: copy.farmerPortalTitle }]

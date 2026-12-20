@@ -71,6 +71,30 @@ export async function respondToFarmerInvitation(formData: FormData) {
   revalidatePath("/farmer/links");
 }
 
+export async function respondToBoundFarmerInvitation(formData: FormData) {
+  const supabase = await createClient();
+  const scopes = formData
+    .getAll("scopes")
+    .map((value) => String(value))
+    .filter(Boolean);
+
+  const { data, error } = await supabase.rpc("respond_to_bound_farmer_invitation", {
+    p_invitation_id: String(formData.get("invitationId") ?? ""),
+    p_decision: String(formData.get("decision") ?? ""),
+    p_scopes: scopes.length > 0 ? scopes : undefined,
+  });
+
+  if (error) {
+    throw new Error("Unable to respond to this invitation.");
+  }
+
+  if (data === "EXPIRED") {
+    throw new Error("This invitation has expired.");
+  }
+
+  revalidatePath("/farmer/links");
+}
+
 export async function revokeFarmerLink(linkId: string) {
   const supabase = await createClient();
   const { error } = await supabase.rpc("revoke_farmer_organisation_link", {

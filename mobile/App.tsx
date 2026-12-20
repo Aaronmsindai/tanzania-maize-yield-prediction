@@ -24,8 +24,10 @@ import {
 import {
   enqueueOfflineCapture,
   listOfflineCaptures,
+  loadOfflineCaptures,
   syncOfflineCaptures,
 } from "./src/lib/offline-queue";
+import { supabaseConfigured } from "./src/lib/supabase";
 
 type Workspace = "login" | "platform" | "lender" | "farmer" | "onboarding";
 
@@ -42,9 +44,20 @@ export default function App() {
   const [farmerName, setFarmerName] = useState("");
   const [visitNote, setVisitNote] = useState("");
   const [gps, setGps] = useState("");
+  const [invitations, setInvitations] = useState<
+    Array<{ invitation_id: string; organisation_name: string }>
+  >([]);
 
   useEffect(() => {
     let mounted = true;
+
+    void loadOfflineCaptures();
+
+    if (!supabaseConfigured) {
+      setError("Sign-in is unavailable until the Supabase public configuration is provided.");
+      setCheckingSession(false);
+      return;
+    }
 
     supabase.auth.getSession().then(({ data, error: sessionError }) => {
       if (!mounted) return;
@@ -78,6 +91,10 @@ export default function App() {
   }, [session]);
 
   async function loadWorkspace() {
+    if (!session) {
+      return;
+    }
+
     setLoading(true);
     setError("");
 
@@ -87,7 +104,8 @@ export default function App() {
           supabase.rpc("is_platform_admin"),
           supabase
             .from("organisation_members")
-            .select("role, status")
+            .select("organisation_id, role, status")
+            .eq("user_id", session.user.id)
             .eq("status", "ACTIVE")
             .limit(1),
           supabase.from("farmer_accounts").select("id, full_name").maybeSingle(),
@@ -105,10 +123,12 @@ export default function App() {
       setWorkspace(destination === "application" ? "onboarding" : destination);
 
       if (destination === "farmer") {
-        const [{ data: loans }, { data: passport }] = await Promise.all([
+        const [{ data: loans }, { data: passport }, { data: pendingInvitations }] = await Promise.all([
           supabase.rpc("get_farmer_portal_loans"),
           supabase.rpc("get_farmer_credit_passport"),
+          supabase.rpc("list_my_farmer_invitations"),
         ]);
+        setInvitations(Array.isArray(pendingInvitations) ? pendingInvitations : []);
         setSummary(
           `${farmerResult.data?.full_name ?? "Farmer"} · ${
             Array.isArray(loans) ? loans.length : 0
@@ -148,6 +168,11 @@ export default function App() {
 
     setLoading(true);
     setError("");
+
+    if (!supabaseConfigured) {
+      setError("Sign-in is unavailable until the Supabase public configuration is provided.");
+      return;
+    }
 
     try {
       const { error: signInError } = await supabase.auth.signInWithPassword({
@@ -202,6 +227,29 @@ export default function App() {
     await loadWorkspace();
   }
 
+  async function respondToInvitation(invitationId: string, decision: "APPROVED" | "REJECTED") {
+    setError("");
+    const { error: invitationError } = await supabase.rpc("respond_to_bound_farmer_invitation", {
+      p_invitation_id: invitationId,
+      p_decision: decision,
+      p_scopes: [
+        "PROFILE",
+        "FARM_DETAILS",
+        "APPLICATION_STATUS",
+        "LOAN_DETAILS",
+        "REPAYMENT_HISTORY",
+        "CREDIT_PASSPORT",
+      ],
+    });
+
+    if (invitationError) {
+      setError("Unable to respond to this invitation.");
+      return;
+    }
+
+    await loadWorkspace();
+  }
+
   async function captureGps() {
     const permission = await Location.requestForegroundPermissionsAsync();
     if (permission.status !== "granted") {
@@ -228,8 +276,41 @@ export default function App() {
   }
 
   async function syncCaptures() {
-    const synced = await syncOfflineCaptures();
-    setSummary(`${synced.length} offline capture(s) prepared for synchronisation.`);
+    if (!session) {
+      setError("Sign in before synchronising field captures.");
+      return;
+    }
+
+    const { data: membership } = await supabase
+      .from("organisation_members")
+      .select("organisation_id")
+      .eq("user_id", session.user.id)
+      .eq("status", "ACTIVE")
+      .limit(1)
+      .maybeSingle();
+
+    if (!membership?.organisation_id) {
+      setError("An active organisation membership is required to synchronise field captures.");
+      return;
+    }
+
+    const result = await syncOfflineCaptures(async (item) => {
+      const { error: uploadError } = await supabase.rpc("record_field_capture", {
+        p_organisation_id: membership.organisation_id,
+        p_client_id: item.id,
+        p_kind: item.kind,
+        p_payload: item.payload,
+        p_captured_at: item.createdAt,
+      });
+
+      if (uploadError) {
+        throw new Error(uploadError.message);
+      }
+    });
+
+    setSummary(
+      `${result.accepted} capture(s) accepted. ${result.remaining} still waiting. Newer server records are not overwritten.`,
+    );
   }
 
   const lenderActions = useMemo(
@@ -336,10 +417,37 @@ export default function App() {
               )}
 
               {workspace === "farmer" && (
-                <Text style={styles.notice}>
-                  Loan amounts appear only with LOAN_DETAILS consent. Credit
-                  Passport totals use authorised organisation links only.
-                </Text>
+                <>
+                  <Text style={styles.notice}>
+                    Loan amounts appear only with LOAN_DETAILS consent. Credit
+                    Passport totals use authorised organisation links only.
+                    A lender relationship starts only after you approve it.
+                  </Text>
+                  {invitations.map((invitation) => (
+                    <View key={invitation.invitation_id} style={styles.card}>
+                      <Text style={styles.heading}>{invitation.organisation_name}</Text>
+                      <Text style={styles.notice}>
+                        Review this request before sharing profile, farm, loan, or repayment information.
+                      </Text>
+                      <Pressable
+                        style={styles.button}
+                        onPress={() =>
+                          void respondToInvitation(invitation.invitation_id, "APPROVED")
+                        }
+                      >
+                        <Text style={styles.buttonText}>Approve invitation</Text>
+                      </Pressable>
+                      <Pressable
+                        style={styles.secondaryButton}
+                        onPress={() =>
+                          void respondToInvitation(invitation.invitation_id, "REJECTED")
+                        }
+                      >
+                        <Text style={styles.secondaryButtonText}>Reject invitation</Text>
+                      </Pressable>
+                    </View>
+                  ))}
+                </>
               )}
 
               {error ? (

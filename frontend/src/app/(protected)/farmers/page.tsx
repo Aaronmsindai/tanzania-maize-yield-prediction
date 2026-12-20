@@ -130,6 +130,7 @@ export default function FarmersPage() {
   const [showForm, setShowForm] = useState(false);
   const [editingFarmer, setEditingFarmer] = useState<Farmer | null>(null);
   const [selectedFarmer, setSelectedFarmer] = useState<Farmer | null>(null);
+  const [invitationNotice, setInvitationNotice] = useState("");
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState("");
 
@@ -360,7 +361,7 @@ export default function FarmersPage() {
       <header className="sticky top-0 z-20 flex h-[82px] items-center justify-between border-b border-[#e5ece8] bg-white px-5 md:px-9">
         <div className="flex items-center gap-4">
           <Link
-            href="/"
+            href="/workspace"
             className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#e6ece8] text-[#61756a] transition hover:bg-[#f1f7f3]"
             aria-label="Back to dashboard"
           >
@@ -949,22 +950,25 @@ export default function FarmersPage() {
                       p_expires_in_hours: 72,
                     });
                     if (result.error) {
-                      window.alert("Unable to create a farmer invitation.");
+                      setInvitationNotice("Unable to create a farmer invitation.");
                       return;
                     }
                     const token = Array.isArray(result.data)
                       ? result.data[0]?.invitation_token
                       : null;
-                    window.alert(
+                    setInvitationNotice(
                       token
-                        ? `Invitation created. Share this token with the farmer: ${token}`
-                        : "Invitation created.",
+                        ? `Invitation created. The farmer must sign in and approve it. If the invitation is not already addressed to their account, share this one-time token: ${token}`
+                        : "Invitation created. The farmer must sign in and approve it.",
                     );
                   }}
                   className="mt-3 w-full rounded-xl border border-[#dce9e0] px-4 py-3 text-sm font-semibold text-[#16734f]"
                 >
                   Invite farmer to link account
                 </button>
+              )}
+              {invitationNotice && (
+                <p className="mt-3 text-sm text-[#29463A]">{invitationNotice}</p>
               )}
 
               <div className="mt-8 space-y-5">

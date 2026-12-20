@@ -23,6 +23,14 @@ export default function FarmerRegisterPage() {
     setLoading(true);
 
     try {
+      if (
+        !process.env.NEXT_PUBLIC_SUPABASE_URL ||
+        !(process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
+      ) {
+        setError("Farmer registration is unavailable until the Supabase public configuration is provided.");
+        return;
+      }
+
       const supabase = createClient();
       const { data, error: signUpError } = await supabase.auth.signUp({
         email: email.trim().toLowerCase(),
@@ -68,7 +76,7 @@ export default function FarmerRegisterPage() {
   }
 
   return (
-    <AccountShell title="Register as a farmer">
+    <AccountShell title="Register as a farmer" showLogout={false}>
       <p className="mb-6 text-sm leading-6 text-[#52645A]">
         Create an independent farmer account. This account is separate from
         lender organisation memberships. A lender relationship starts only

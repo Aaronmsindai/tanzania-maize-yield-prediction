@@ -21,6 +21,14 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
+      if (
+        !process.env.NEXT_PUBLIC_SUPABASE_URL ||
+        !(process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
+      ) {
+        setError("Sign-in is unavailable until the Supabase public configuration is provided.");
+        return;
+      }
+
       const supabase = createClient();
       const { error: signInError } =
         await supabase.auth.signInWithPassword({
@@ -54,6 +62,14 @@ export default function LoginPage() {
     setResetLoading(true);
 
     try {
+      if (
+        !process.env.NEXT_PUBLIC_SUPABASE_URL ||
+        !(process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
+      ) {
+        setError("Password reset is unavailable until the Supabase public configuration is provided.");
+        return;
+      }
+
       const supabase = createClient();
       const { error: resetError } =
         await supabase.auth.resetPasswordForEmail(email.trim(), {
@@ -100,6 +116,15 @@ export default function LoginPage() {
             </p>
           </div>
 
+          {!process.env.NEXT_PUBLIC_SUPABASE_URL ||
+          !(process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) ? (
+            <p className="mb-4 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              Protected pages need the Supabase public URL and publishable key before sign-in can work.
+            </p>
+          ) : null}
+          <p className="mb-5 rounded-xl bg-[#F6F8F7] px-3 py-2 text-sm text-[#52645A]">
+            Sign in with your own AgriCredit Pro account. Lender staff cannot sign in as a farmer.
+          </p>
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
               <label

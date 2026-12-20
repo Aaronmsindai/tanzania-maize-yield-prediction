@@ -3,7 +3,7 @@ export type ApplicationStatus = "PENDING" | "APPROVED" | "REJECTED";
 export type AccountDestination =
   | "/login"
   | "/platform"
-  | "/"
+  | "/workspace"
   | "/farmer"
   | "/account/application"
   | "/account/access-request"
@@ -30,7 +30,7 @@ export function resolveAccountDestination(
   }
 
   if (input.hasActiveOrganisationMembership) {
-    return "/";
+    return "/workspace";
   }
 
   if (input.hasFarmerAccount) {

@@ -5,6 +5,8 @@ import { getUiMessages } from "@/lib/i18n/get-messages";
 
 const farmerLinks = [
   { href: "/farmer/profile", label: "Profile" },
+  { href: "/farmer/farms", label: "Farms" },
+  { href: "/farmer/apply", label: "Apply" },
   { href: "/farmer/links", label: "Linked lenders" },
   { href: "/farmer/loans", label: "Loans" },
   { href: "/farmer/passport", label: "Credit Passport" },
@@ -28,7 +30,7 @@ export default async function FarmerDashboardPage() {
       links={[
         ...farmerLinks,
         ...(account?.hasActiveOrganisationMembership
-          ? [{ href: "/", label: copy.openWorkspace }]
+          ? [{ href: "/workspace", label: copy.openWorkspace }]
           : []),
       ]}
     >

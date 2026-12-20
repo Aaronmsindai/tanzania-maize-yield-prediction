@@ -1,6 +1,7 @@
 import AccountShell from "@/components/auth/account-shell";
 import {
   changeOrganisationPlan,
+  createSubscriptionInvoice,
   recordSubscriptionPayment,
 } from "@/lib/billing/actions";
 import { createClient } from "@/lib/supabase/server";
@@ -29,6 +30,9 @@ export default async function PlatformBillingPage() {
         {(subscriptions ?? []).map((item) => (
           <li key={item.organisation_id} className="rounded-xl bg-[#F6F8F7] p-3">
             {item.organisation_id} · {item.plan_id} · {item.status}
+            <form action={createSubscriptionInvoice.bind(null, item.organisation_id)} className="mt-2">
+              <button className="rounded border px-3 py-1">Create invoice</button>
+            </form>
             <form action={changeOrganisationPlan} className="mt-2 flex gap-2">
               <input type="hidden" name="organisationId" value={item.organisation_id} />
               <select name="planId" defaultValue={item.plan_id} className="rounded border px-2 py-1">

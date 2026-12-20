@@ -7,10 +7,12 @@ export default function AccountShell({
   title,
   children,
   links = [],
+  showLogout = true,
 }: {
   title: string;
   children: ReactNode;
   links?: Array<{ href: string; label: string }>;
+  showLogout?: boolean;
 }) {
   const copy = getUiMessages();
 
@@ -34,7 +36,7 @@ export default function AccountShell({
                 {link.label}
               </Link>
             ))}
-            <LogoutButton />
+            {showLogout ? <LogoutButton /> : null}
           </div>
         </div>
         <section className="rounded-2xl border border-[#E5EBE7] bg-white p-7 shadow-sm">

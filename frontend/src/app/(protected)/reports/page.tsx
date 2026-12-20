@@ -335,7 +335,7 @@ export default function ReportsPage() {
     <main className="min-h-screen bg-[#f5f8f6] text-[#193b2f]">
       <header className="flex min-h-[88px] items-center justify-between border-b border-[#e3ebe6] bg-white px-6 md:px-10">
         <div className="flex items-center gap-4">
-          <Link href="/" className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#dfe9e3] text-[#587366] transition hover:bg-[#f1f6f2]" aria-label="Back to dashboard">
+          <Link href="/workspace" className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#dfe9e3] text-[#587366] transition hover:bg-[#f1f6f2]" aria-label="Back to dashboard">
             <ArrowLeft size={20} />
           </Link>
           <div>

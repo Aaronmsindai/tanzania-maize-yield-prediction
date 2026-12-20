@@ -454,7 +454,7 @@ export default function RepaymentsPage() {
       <header className="sticky top-0 z-20 flex h-[82px] items-center justify-between border-b border-[#e5ece8] bg-white px-5 md:px-9">
         <div className="flex items-center gap-4">
           <Link
-            href="/"
+            href="/workspace"
             aria-label="Back to dashboard"
             className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#e6ece8] text-[#61756a] hover:bg-[#f1f7f3]"
           >

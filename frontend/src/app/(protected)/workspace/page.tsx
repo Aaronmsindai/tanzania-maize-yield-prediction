@@ -97,9 +97,10 @@ type DashboardApplication = {
 };
 
 const navigation = [
-  { label: "Overview", href: "/", icon: Home },
+  { label: "Overview", href: "/workspace", icon: Home },
   { label: "Loan applications", href: "/applications", icon: ClipboardCheck },
   { label: "Farmers", href: "/farmers", icon: Users },
+  { label: "Authorised farms", href: "/farms", icon: Sprout },
   { label: "Loan portfolio", href: "/loans", icon: Wallet },
   { label: "Repayments", href: "/repayments", icon: HandCoins },
   { label: "Risk monitoring", href: "/risk", icon: ShieldCheck },
@@ -430,7 +431,7 @@ supabase
           <nav className="space-y-1">
             {navigation.map((item) => {
               const Icon = item.icon;
-              const active = item.href === "/";
+              const active = item.href === "/workspace";
               return (
                 <button
                   key={item.label}

@@ -1,49 +1,46 @@
 # AgriCredit Pro release preparation
 
-This document prepares web, Android and iOS release work. It does not authorise deployment, store submission, or database migration.
+This document prepares web, Android, and iOS release work. It does not authorise deployment, store submission, or hosted database migration.
 
 ## Current readiness
 
-- Source implementation is in progress toward a first commercial release.
-- Migrations `014`–`024` are prepared and unapplied.
+- Implementation branch: `cursor/agricredit-pro-implementation-23f3`.
+- Migrations `001`–`028` apply on a fresh local PostgreSQL database and as an upgrade from `024`.
+- SQL tests `001`–`014` passed against that local database.
 - Hosted Supabase has not been contacted.
-- Production readiness requires migration approval, database test execution, and live verification.
+- The web development server can render public pages without Supabase configuration. Sign-in and protected workflows cannot run until public Supabase keys are provided.
+- No production deploy, payment activation, or store submission has been made.
 
 ## Web deployment configuration
 
-1. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in the hosting environment.
+1. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` or `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
 2. Keep service-role keys off the web client.
-3. Build with `npm run build` in `frontend/` after environment variables are available.
-4. Do not deploy until the owner approves.
+3. Build with `npm run build` in `frontend/`.
+4. Apply forward migrations only after explicit approval, and never to production without that approval.
+5. Do not deploy until the owner approves.
 
 ## Mobile build configuration
 
 - Shared Expo codebase: `mobile/`
 - Android package: `com.agricreditpro.mobile`
 - iOS bundle identifier: `com.agricreditpro.mobile`
-- EAS profiles: `mobile/eas.json`
-- Environment template: `mobile/.env.example`
+- Environment: `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`
+- The mobile app uses the same Supabase backend as the web app.
+- Offline field captures remain on the device until `record_field_capture` accepts them.
 
-Production Android and iOS builds require Expo/EAS credentials and owner approval. No store submission has been made.
+Production Android and iOS builds require Expo/EAS credentials and owner approval.
 
-## Google Play listing draft
+## Payment configuration
 
-- Title: AgriCredit Pro
-- Short description: Agricultural lending, farmer consent and repayment tracking.
-- Full description: AgriCredit Pro helps lenders manage farmer records, loan applications, repayments and subscriptions, and lets farmers control lender access through explicit consent.
-- Category: Finance
-- Contact and privacy policy URLs must be supplied by the owner before submission.
+- Provider mode in migration `025` is `UNCONFIGURED`.
+- `POST /api/billing/webhook` returns HTTP 503 and does not mark any payment successful.
+- Do not invent provider credentials.
+- Subscription payments stay separate from loan repayments.
 
-## Apple App Store listing draft
+## Remaining release steps
 
-- Name: AgriCredit Pro
-- Subtitle: Farm credit and consent
-- Description: Manage agricultural lending workflows and farmer-authorised credit information.
-- Privacy nutrition labels must be completed by the owner before submission.
-
-## Approvals still required
-
-- Apply migrations `014`–`024` to a chosen database.
-- Run SQL tests `001`–`011`.
-- Provide production hosting, EAS, Play Console and App Store Connect access.
-- Approve any deploy or store submission.
+1. Connect a non-production Supabase project and apply approved migrations.
+2. Verify farmer registration, invitation consent, loan review, disbursement, and repayment in the browser.
+3. Test the Expo app on Android, then confirm iOS compatibility.
+4. Configure billing only after a real provider and webhook secret exist.
+5. Obtain explicit approval before production migration, deploy, live payments, or store publication.

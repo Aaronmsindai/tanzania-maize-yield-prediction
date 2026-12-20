@@ -5,6 +5,8 @@ export type OfflineCapture = {
   kind: "farmer_note" | "field_visit";
   payload: Record<string, string>;
   createdAt: string;
+  status: "queued" | "failed";
+  lastError?: string;
 };
 
 const STORAGE_KEY = "agricredit.offline.captures";
@@ -20,12 +22,20 @@ export async function loadOfflineCaptures() {
   const stored = await AsyncStorage.getItem(STORAGE_KEY);
   const parsed = stored ? (JSON.parse(stored) as OfflineCapture[]) : [];
   memoryQueue.length = 0;
-  memoryQueue.push(...parsed);
+  memoryQueue.push(
+    ...parsed.map((item) => ({
+      ...item,
+      status: item.status ?? "queued",
+    })),
+  );
   return listOfflineCaptures();
 }
 
-export async function enqueueOfflineCapture(item: OfflineCapture) {
-  const queue = [...memoryQueue, item];
+export async function enqueueOfflineCapture(
+  item: Omit<OfflineCapture, "status">,
+) {
+  await loadOfflineCaptures();
+  const queue = [...memoryQueue, { ...item, status: "queued" as const }];
   await persist(queue);
   return queue.length;
 }
@@ -34,12 +44,37 @@ export function listOfflineCaptures() {
   return [...memoryQueue];
 }
 
-export async function clearOfflineCaptures() {
-  await persist([]);
+export async function markOfflineCaptureFailed(id: string, lastError: string) {
+  const queue = memoryQueue.map((item) =>
+    item.id === id ? { ...item, status: "failed" as const, lastError } : item,
+  );
+  await persist(queue);
 }
 
-export async function syncOfflineCaptures() {
+export async function removeAcceptedCapture(id: string) {
+  await persist(memoryQueue.filter((item) => item.id !== id));
+}
+
+export async function syncOfflineCaptures(
+  upload: (item: OfflineCapture) => Promise<void>,
+) {
+  await loadOfflineCaptures();
   const pending = listOfflineCaptures();
-  await clearOfflineCaptures();
-  return pending;
+  let accepted = 0;
+
+  for (const item of pending) {
+    try {
+      await upload(item);
+      await removeAcceptedCapture(item.id);
+      accepted += 1;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Upload failed";
+      await markOfflineCaptureFailed(item.id, message);
+    }
+  }
+
+  return {
+    accepted,
+    remaining: listOfflineCaptures().length,
+  };
 }
