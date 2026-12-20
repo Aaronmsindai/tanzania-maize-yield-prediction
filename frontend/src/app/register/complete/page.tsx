@@ -83,7 +83,7 @@ export default function CompleteRegistrationPage() {
       }
 
       const result = intent.mode === "create"
-        ? await supabase.rpc("create_organisation_for_current_user", {
+        ? await supabase.rpc("submit_organisation_application", {
             p_name: intent.name,
             p_slug: intent.slug,
             p_country: intent.country,
@@ -93,7 +93,12 @@ export default function CompleteRegistrationPage() {
           });
 
       if (result.error) {
-        setError(result.error.message);
+        console.error("Registration completion failed:", result.error);
+        setError(
+          intent.mode === "create"
+            ? "Unable to create your organisation. Please try again."
+            : "Unable to submit your organisation access request. Please try again."
+        );
         return;
       }
 
@@ -104,13 +109,14 @@ export default function CompleteRegistrationPage() {
       });
 
       if (intent.mode === "create") {
-        router.replace("/");
+        router.replace("/account/application");
         router.refresh();
-      } else {
-        setMessage(
-          "Your access request has been submitted. An organisation administrator must approve it before you can access the dashboard.",
-        );
+        return;
       }
+
+      router.replace("/account/access-request");
+      router.refresh();
+      return;
     } catch {
       setError("Unable to complete registration. Please try again.");
     } finally {

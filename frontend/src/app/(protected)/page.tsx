@@ -1,33 +1,34 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
-  Activity,
-  AlertTriangle,
-  ArrowUpRight,
-  Bell,
-  Building2,
-  CalendarDays,
-  CheckCircle2,
-  ChevronDown,
-  CircleDollarSign,
-  ClipboardCheck,
-  Clock3,
-  FileText,
-  HandCoins,
-  Home,
-  Leaf,
-  Menu,
-  MoreHorizontal,
-  Search,
-  ShieldCheck,
-  Sprout,
-  Users,
-  Wallet,
-  X,
+ Activity,
+ AlertTriangle,
+ ArrowUpRight,
+ Bell,
+ Building2,
+ CalendarDays,
+ CheckCircle2,
+ CircleDollarSign,
+ ClipboardCheck,
+ Clock3,
+ FileText,
+ HandCoins,
+ Home,
+ Leaf,
+ Menu,
+ MoreHorizontal,
+ Search,
+ ShieldCheck,
+ Sprout,
+ Users,
+ Wallet,
+ X,
 } from "lucide-react";
 import LogoutButton from "@/components/auth/logout-button";
 import { createClient } from "@/lib/supabase/client";
+import { useOrganisation } from "@/components/organisations/organisation-provider";
 import {
   Area,
   AreaChart,
@@ -107,6 +108,8 @@ const navigation = [
 const management = [
   { label: "Reports", href: "/reports", icon: FileText },
   { label: "Organisation", href: "/organisation", icon: Building2 },
+  { label: "Billing", href: "/billing", icon: Wallet },
+  { label: "Intelligence", href: "/intelligence", icon: ShieldCheck },
 ];
 
 const money = (value: number) =>
@@ -140,9 +143,9 @@ const statusClass = (status: string) => {
 };
 
 export default function Dashboard() {
+  const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
-  const [organisationName, setOrganisationName] = useState("Your organisation");
-  const [role, setRole] = useState("");
+  const { organisationId, organisationName, role } = useOrganisation();
   const [applications, setApplications] = useState<Application[]>([]);
   const [farmers, setFarmers] = useState<Farmer[]>([]);
   const [loans, setLoans] = useState<Loan[]>([]);
@@ -156,50 +159,19 @@ export default function Dashboard() {
   const [error, setError] = useState("");
 
   const loadDashboard = useCallback(async () => {
+    await Promise.resolve();
     setLoading(true);
     setError("");
 
     try {
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
-      if (userError) throw userError;
-      if (!user) {
-        window.location.href = "/login";
-        return;
-      }
-
-      const { data: membership, error: membershipError } = await supabase
-        .from("organisation_members")
-        .select("organisation_id, role, status")
-        .eq("user_id", user.id)
-        .eq("status", "ACTIVE")
-        .maybeSingle();
-
-      if (membershipError) throw membershipError;
-      if (!membership?.organisation_id) {
-        window.location.href = "/access-denied";
-        return;
-      }
-
-      const organisationId = membership.organisation_id as string;
-      setRole(String(membership.role ?? ""));
-
-      const [
-        organisationResult,
-        applicationsResult,
+const [
+applicationsResult,
         farmersResult,
         loansResult,
         paymentsResult,
         schedulesResult,
       ] = await Promise.all([
-        supabase
-          .from("organisations")
-          .select("name")
-          .eq("id", organisationId)
-          .maybeSingle(),
-        supabase
+supabase
           .from("loan_applications")
           .select("id, farmer_id, loan_amount, region, workflow_status, date, loan_purpose, season")
           .eq("organisation_id", organisationId)
@@ -223,7 +195,6 @@ export default function Dashboard() {
       ]);
 
       const results = [
-        organisationResult,
         applicationsResult,
         farmersResult,
         loansResult,
@@ -233,7 +204,6 @@ export default function Dashboard() {
       const failed = results.find((result) => result.error);
       if (failed?.error) throw failed.error;
 
-      setOrganisationName(organisationResult.data?.name ?? "Your organisation");
       setApplications((applicationsResult.data ?? []) as Application[]);
       setFarmers((farmersResult.data ?? []) as Farmer[]);
       setLoans((loansResult.data ?? []) as Loan[]);
@@ -242,17 +212,17 @@ export default function Dashboard() {
     } catch (err) {
       console.error("Dashboard load failed:", err);
       setError(
-        err instanceof Error
-          ? err.message
-          : "The dashboard could not load organisation data.",
+        "The dashboard could not load organisation data. Please try again.",
       );
     } finally {
       setLoading(false);
     }
-  }, [supabase]);
+  }, [supabase, organisationId]);
 
   useEffect(() => {
-    void loadDashboard();
+    queueMicrotask(() => {
+      void loadDashboard();
+    });
   }, [loadDashboard]);
 
   const farmerById = useMemo(
@@ -314,6 +284,8 @@ export default function Dashboard() {
     totalRepayment > 0 ? (collected / totalRepayment) * 100 : 0;
 
   const today = new Date();
+  const currentYear = today.getFullYear();
+  const currentMonth = today.getMonth();
   const overdueSchedules = schedules.filter((schedule) => {
     const remaining =
       numberValue(schedule.amount_due) - numberValue(schedule.amount_paid);
@@ -336,26 +308,24 @@ export default function Dashboard() {
     { name: "Overdue", value: new Set(overdueSchedules.map((item) => item.loan_id)).size, color: "#D76565" },
   ];
   const riskTotal = riskBuckets.reduce((sum, item) => sum + item.value, 0);
-  const chartData = useMemo(() => {
-    const months = period === "Last 30 days" ? 1 : period === "Last 6 months" ? 6 : 12;
-    const start = new Date(today.getFullYear(), today.getMonth() - months + 1, 1);
-    return Array.from({ length: months }, (_, index) => {
-      const date = new Date(start.getFullYear(), start.getMonth() + index, 1);
-      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-      const label = date.toLocaleDateString("en-US", { month: "short" });
-      const monthlyCollected = payments
-        .filter((payment) => payment.payment_date?.slice(0, 7) === key)
-        .reduce((sum, payment) => sum + numberValue(payment.amount), 0);
-      const monthlyExpected = schedules
-        .filter((schedule) => schedule.due_date?.slice(0, 7) === key)
-        .reduce((sum, schedule) => sum + numberValue(schedule.amount_due), 0);
-      return {
-        month: label,
-        collected: Math.round(monthlyCollected),
-        expected: Math.round(monthlyExpected),
-      };
-    });
-  }, [payments, schedules, period, today.getFullYear(), today.getMonth()]);
+  const chartMonths = period === "Last 30 days" ? 1 : period === "Last 6 months" ? 6 : 12;
+  const chartStart = new Date(currentYear, currentMonth - chartMonths + 1, 1);
+  const chartData = Array.from({ length: chartMonths }, (_, index) => {
+    const date = new Date(chartStart.getFullYear(), chartStart.getMonth() + index, 1);
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    const label = date.toLocaleDateString("en-US", { month: "short" });
+    const monthlyCollected = payments
+      .filter((payment) => payment.payment_date?.slice(0, 7) === key)
+      .reduce((sum, payment) => sum + numberValue(payment.amount), 0);
+    const monthlyExpected = schedules
+      .filter((schedule) => schedule.due_date?.slice(0, 7) === key)
+      .reduce((sum, schedule) => sum + numberValue(schedule.amount_due), 0);
+    return {
+      month: label,
+      collected: Math.round(monthlyCollected),
+      expected: Math.round(monthlyExpected),
+    };
+  });
 
   const riskAlerts = [
     ...(overdueSchedules.length
@@ -464,7 +434,7 @@ export default function Dashboard() {
               return (
                 <button
                   key={item.label}
-                  onClick={() => (window.location.href = item.href)}
+                  onClick={() => (router.push(item.href))}
                   className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[13px] font-medium transition ${
                     active
                       ? "bg-[#EAF4EE] text-[#126B4A]"
@@ -494,7 +464,7 @@ export default function Dashboard() {
               return (
                 <button
                   key={item.label}
-                  onClick={() => (window.location.href = item.href)}
+                  onClick={() => (router.push(item.href))}
                   className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[13px] font-medium text-[#697970] transition hover:bg-[#F5F8F6]"
                 >
                   <Icon size={18} />
@@ -557,12 +527,7 @@ export default function Dashboard() {
             </div>
           </div>
           <div className="flex items-center gap-2 sm:gap-4">
-            <div className="hidden max-w-[260px] items-center gap-2 truncate rounded-lg border border-[#E8EEEA] bg-[#FAFCFA] px-3 py-2 text-[11px] text-[#738278] sm:flex">
-              <Building2 size={14} />
-              <span className="truncate">{organisationName}</span>
-              <ChevronDown size={13} />
-            </div>
-            <div className="relative">
+<div className="relative">
               <button
                 aria-label="Notifications"
                 onClick={() => setNotificationsOpen((value) => !value)}
@@ -803,7 +768,7 @@ export default function Dashboard() {
                   </div>
                   <button
                     aria-label="Open applications"
-                    onClick={() => (window.location.href = "/applications")}
+                    onClick={() => (router.push("/applications"))}
                     className="rounded-lg border border-[#E8EEEA] p-2 text-[#829188] hover:bg-[#F6F9F7]"
                   >
                     <MoreHorizontal size={17} />
@@ -857,7 +822,7 @@ export default function Dashboard() {
                 <p className="text-[10px] text-[#9AA79F]">
                   Showing {filteredApplications.length} of {applications.length} applications
                 </p>
-                <button onClick={() => (window.location.href = "/applications")} className="text-[11px] font-semibold text-[#16865B] hover:text-[#0D593D]">
+                <button onClick={() => (router.push("/applications"))} className="text-[11px] font-semibold text-[#16865B] hover:text-[#0D593D]">
                   View all applications →
                 </button>
               </div>
@@ -881,7 +846,7 @@ export default function Dashboard() {
                 )}
               </div>
               <button
-                onClick={() => (window.location.href = "/risk")}
+                onClick={() => (router.push("/risk"))}
                 className="mt-5 flex w-full items-center justify-center gap-2 rounded-lg border border-[#E5ECE7] py-2.5 text-xs font-semibold text-[#52715F] transition hover:bg-[#F5F9F6]"
               >
                 Open risk monitoring <ArrowUpRight size={14} />
@@ -894,19 +859,19 @@ export default function Dashboard() {
               icon={<ClipboardCheck size={18} />}
               title="Review applications"
               detail="Assess new farmer loan requests"
-              onClick={() => (window.location.href = "/applications")}
+              onClick={() => (router.push("/applications"))}
             />
             <QuickAction
               icon={<Users size={18} />}
               title="Manage farmers"
               detail="View and update farmer profiles"
-              onClick={() => (window.location.href = "/farmers")}
+              onClick={() => (router.push("/farmers"))}
             />
             <QuickAction
               icon={<FileText size={18} />}
               title="Generate reports"
               detail="Analyse lending performance"
-              onClick={() => (window.location.href = "/reports")}
+              onClick={() => (router.push("/reports"))}
             />
           </section>
 

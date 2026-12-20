@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft, Search, Wallet, CalendarDays, AlertTriangle,
-  CheckCircle2, Receipt, X, CreditCard, UserRound,
-  Download, Plus, RefreshCw,
+ ArrowLeft, Search, Wallet, CalendarDays, AlertTriangle,
+  CheckCircle2, Receipt, X,
+ Download, Plus, RefreshCw,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import LogoutButton from "@/components/auth/logout-button";
+import { useOrganisation } from "@/components/organisations/organisation-provider";
 
 type LoanRow = {
   id: number;
@@ -140,15 +141,15 @@ function Breakdown({
 
 export default function RepaymentsPage() {
   const supabase = useMemo(() => createClient(), []);
+  const { organisationId, organisationName, role } = useOrganisation();
 
   const [repayments, setRepayments] = useState<Repayment[]>([]);
   const [transactions, setTransactions] = useState<TransactionRow[]>([]);
-  const [organisationName, setOrganisationName] = useState("Organisation");
-  const [role, setRole] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [notice, setNotice] = useState("");
+  const [noticeIsError, setNoticeIsError] = useState(false);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All statuses");
   const [selected, setSelected] = useState<Repayment | null>(null);
@@ -166,45 +167,26 @@ export default function RepaymentsPage() {
   const canRecord = role === "ORG_ADMIN" || role === "LOAN_MANAGER";
 
   const loadData = useCallback(async () => {
+    await Promise.resolve();
     setLoading(true);
     setLoadError("");
+    setSelected(null);
+    setRepayments([]);
+    setTransactions([]);
 
     try {
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
-
-      if (userError || !user) {
-        throw new Error("Your session could not be verified. Please sign in again.");
+      if (!organisationId) {
+        throw new Error("Please select an active organisation.");
       }
 
-      const { data: membership, error: membershipError } = await supabase
-        .from("organisation_members")
-        .select("organisation_id, role, status")
-        .eq("user_id", user.id)
-        .eq("status", "ACTIVE")
-        .maybeSingle();
-
-      if (membershipError || !membership) {
-        throw new Error("Your active organisation membership could not be verified.");
-      }
-
-      const orgId = membership.organisation_id;
-      setRole(membership.role);
+      const orgId = organisationId;
 
       const [
-        orgResult,
         loansResult,
         farmersResult,
         schedulesResult,
         transactionsResult,
       ] = await Promise.all([
-        supabase.from("organisations")
-          .select("name")
-          .eq("id", orgId)
-          .maybeSingle(),
-
         supabase.from("loans")
           .select("id, farmer_id, status")
           .eq("organisation_id", orgId),
@@ -224,7 +206,6 @@ export default function RepaymentsPage() {
           .order("payment_date", { ascending: false }),
       ]);
 
-      if (orgResult.error) throw orgResult.error;
       if (loansResult.error) throw loansResult.error;
       if (farmersResult.error) throw farmersResult.error;
       if (schedulesResult.error) throw schedulesResult.error;
@@ -280,20 +261,22 @@ export default function RepaymentsPage() {
         };
       });
 
-      setOrganisationName(orgResult.data?.name ?? "Organisation");
       setTransactions(transactionRows);
       setRepayments(mapped);
     } catch (error) {
+      console.error("Repayment records load failed:", error);
       setLoadError(
-        error instanceof Error ? error.message : "Unable to load repayment records."
+        "Unable to load repayment records. Please try refreshing the page."
       );
     } finally {
       setLoading(false);
     }
-  }, [supabase]);
+  }, [supabase, organisationId]);
 
   useEffect(() => {
-    void loadData();
+    queueMicrotask(() => {
+      void loadData();
+    });
   }, [loadData]);
 
   const filtered = useMemo(() => {
@@ -403,15 +386,17 @@ export default function RepaymentsPage() {
 
   async function recordPayment(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving) return;
     setNotice("");
+    setNoticeIsError(false);
 
     if (!canRecord) {
       setNotice("Your role is not authorised to record repayments.");
       return;
     }
 
-    const amount = Number(form.amount);
-    if (!form.scheduleId || !Number.isFinite(amount) || amount <= 0) {
+    const amount = Math.round(Number(form.amount) * 100) / 100;
+    if (!form.scheduleId || !Number.isFinite(amount) || amount < 0.01) {
       setNotice("Select an instalment and enter a valid payment amount.");
       return;
     }
@@ -421,8 +406,9 @@ export default function RepaymentsPage() {
       return;
     }
 
-    if (amount > selectedSchedule.remaining + 0.000001) {
-      setNotice(`The amount cannot exceed the outstanding ${money(selectedSchedule.remaining)}.`);
+    const remaining = Math.round(selectedSchedule.remaining * 100) / 100;
+    if (amount > remaining) {
+      setNotice(`The amount cannot exceed the outstanding ${money(remaining)}.`);
       return;
     }
 
@@ -449,11 +435,14 @@ export default function RepaymentsPage() {
         date: new Date().toISOString().slice(0, 10),
         notes: "",
       });
+      setNoticeIsError(false);
       setNotice(`Payment record #${data} was saved successfully.`);
       await loadData();
     } catch (error) {
+      console.error("Payment recording failed:", error);
+      setNoticeIsError(true);
       setNotice(
-        error instanceof Error ? error.message : "The payment could not be recorded."
+        "The payment could not be recorded. Please verify the details and try again."
       );
     } finally {
       setSaving(false);
@@ -518,7 +507,7 @@ export default function RepaymentsPage() {
             <button
               onClick={() => void loadData()}
               disabled={loading}
-              aria-label="Refresh repayment data"
+              aria-label={loadError ? "Retry loading repayment data" : "Refresh repayment data"}
               className="flex items-center justify-center gap-2 rounded-xl border border-[#dfe9e3] bg-white px-4 py-3 text-sm font-semibold text-[#426653] hover:bg-[#f3f8f4]"
             >
               <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
@@ -527,7 +516,14 @@ export default function RepaymentsPage() {
         </div>
 
         {notice && (
-          <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-[#d8eadd] bg-[#edf7ef] px-4 py-3 text-sm text-[#28704c]">
+          <div
+            className={`mb-5 flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
+              noticeIsError
+                ? "border-red-200 bg-red-50 text-red-700"
+                : "border-[#d8eadd] bg-[#edf7ef] text-[#28704c]"
+            }`}
+            role={noticeIsError ? "alert" : "status"}
+          >
             {notice}
             <button onClick={() => setNotice("")} aria-label="Dismiss">
               <X size={16} />
@@ -536,8 +532,8 @@ export default function RepaymentsPage() {
         )}
 
         {loadError && (
-          <div className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-            {loadError}
+          <div className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700" role="alert">
+            {loadError} Use the refresh button above to try again.
           </div>
         )}
 
@@ -739,7 +735,8 @@ export default function RepaymentsPage() {
               </div>
               <button
                 onClick={() => setShowForm(false)}
-                className="rounded-lg p-2 text-[#718379] hover:bg-[#f2f6f3]"
+                disabled={saving}
+                className="rounded-lg p-2 text-[#718379] hover:bg-[#f2f6f3] disabled:opacity-50"
                 aria-label="Close form"
               >
                 <X size={20} />
@@ -777,7 +774,7 @@ export default function RepaymentsPage() {
                 </label>
                 <input
                   type="number"
-                  min="1"
+                  min="0.01"
                   step="0.01"
                   max={selectedSchedule?.remaining}
                   required
@@ -844,7 +841,8 @@ export default function RepaymentsPage() {
                 <button
                   type="button"
                   onClick={() => setShowForm(false)}
-                  className="flex-1 rounded-xl border border-[#e1eae4] px-4 py-3 text-sm font-semibold text-[#61766a]"
+                  disabled={saving}
+                  className="flex-1 rounded-xl border border-[#e1eae4] px-4 py-3 text-sm font-semibold text-[#61766a] disabled:opacity-50"
                 >
                   Cancel
                 </button>

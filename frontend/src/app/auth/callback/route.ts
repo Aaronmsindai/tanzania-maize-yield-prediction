@@ -6,7 +6,7 @@ export async function GET(request: NextRequest) {
   const code = requestUrl.searchParams.get("code");
   const next = requestUrl.searchParams.get("next");
 
-  let safeNext = "/";
+  let safeNext = "/continue";
 
   if (next && next.startsWith("/") && !next.startsWith("//")) {
     try {
@@ -16,7 +16,7 @@ export async function GET(request: NextRequest) {
         safeNext = candidate.pathname + candidate.search + candidate.hash;
       }
     } catch {
-      safeNext = "/";
+      safeNext = "/continue";
     }
   }
 

@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import LogoutButton from "@/components/auth/logout-button";
 import { createClient } from "@/lib/supabase/client";
+import { useOrganisation } from "@/components/organisations/organisation-provider";
 
 type LoanStatus =
   | "Active"
@@ -179,10 +180,8 @@ function statusStyle(status: LoanStatus) {
 }
 
 export default function LoanPortfolioPage() {
+  const { organisationId, organisationName } = useOrganisation();
   const [loans, setLoans] = useState<Loan[]>([]);
-  const [organisationName, setOrganisationName] = useState(
-    "Your organisation",
-  );
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All statuses");
   const [selected, setSelected] = useState<Loan | null>(null);
@@ -195,42 +194,17 @@ export default function LoanPortfolioPage() {
     async function loadPortfolio() {
       setLoading(true);
       setError("");
+      setSelected(null);
+      setLoans([]);
 
       try {
         const supabase = createClient();
-
-        const {
-          data: { user },
-          error: authError,
-        } = await supabase.auth.getUser();
-
-        if (authError) throw authError;
-        if (!user) throw new Error("Your session has expired. Please sign in again.");
-
-        const { data: membership, error: membershipError } =
-          await supabase
-            .from("organisation_members")
-            .select("organisation_id")
-            .eq("user_id", user.id)
-            .eq("status", "ACTIVE")
-            .maybeSingle();
-
-        if (membershipError) throw membershipError;
-
-        if (!membership?.organisation_id) {
-          throw new Error(
-            "No active organisation membership was found for your account.",
-          );
-        }
-
-        const organisationId = membership.organisation_id;
 
         const [
           loansResult,
           farmersResult,
           paymentsResult,
           schedulesResult,
-          organisationResult,
         ] = await Promise.all([
           supabase
             .from("loans")
@@ -261,11 +235,6 @@ export default function LoanPortfolioPage() {
             .eq("organisation_id", organisationId)
             .order("installment_no", { ascending: true }),
 
-          supabase
-            .from("organisations")
-            .select("name")
-            .eq("id", organisationId)
-            .maybeSingle(),
         ]);
 
         if (loansResult.error) throw loansResult.error;
@@ -274,10 +243,6 @@ export default function LoanPortfolioPage() {
         if (schedulesResult.error) throw schedulesResult.error;
 
         if (cancelled) return;
-
-        if (organisationResult.data?.name) {
-          setOrganisationName(organisationResult.data.name);
-        }
 
         const loanRows = (loansResult.data ?? []) as LoanRow[];
         const farmerRows = (farmersResult.data ?? []) as FarmerRow[];
@@ -388,11 +353,10 @@ export default function LoanPortfolioPage() {
 
         setLoans(mappedLoans);
       } catch (err) {
+        console.error("Loan portfolio loading failed:", err);
         if (!cancelled) {
           setError(
-            err instanceof Error
-              ? err.message
-              : "Unable to load the loan portfolio.",
+            "Unable to load the loan portfolio. Please refresh and try again."
           );
         }
       } finally {
@@ -405,7 +369,7 @@ export default function LoanPortfolioPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [organisationId]);
 
   const activeLoans = loans.filter((loan) => loan.status === "Active");
   const overdueLoans = loans.filter((loan) => loan.status === "Overdue");

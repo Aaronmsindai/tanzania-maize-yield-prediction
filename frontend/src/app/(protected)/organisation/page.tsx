@@ -13,6 +13,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useOrganisation } from "@/components/organisations/organisation-provider";
 
 type Role =
   | "ORG_ADMIN"
@@ -74,11 +75,10 @@ function formatDate(value: string) {
 
 export default function OrganisationPage() {
   const supabase = createClient();
+  const { organisationId, organisationName, role } = useOrganisation();
 
-  const [organisationName, setOrganisationName] = useState("Organisation");
   const [members, setMembers] = useState<MemberRow[]>([]);
   const [requests, setRequests] = useState<JoinRequest[]>([]);
-  const [currentRole, setCurrentRole] = useState<Role | null>(null);
   const [search, setSearch] = useState("");
   const [approvalRoles, setApprovalRoles] = useState<
     Record<string, Exclude<Role, "ORG_ADMIN">>
@@ -89,61 +89,33 @@ export default function OrganisationPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const isAdmin = currentRole === "ORG_ADMIN";
+  const isAdmin = role === "ORG_ADMIN";
 
   const loadData = useCallback(async (showRefresh = false) => {
+    await Promise.resolve();
     if (showRefresh) {
       setRefreshing(true);
     } else {
       setLoading(true);
+      setMembers([]);
+      setRequests([]);
     }
 
     setError("");
 
     try {
-      const {
-        data: { user },
-        error: authError,
-      } = await supabase.auth.getUser();
-
-      if (authError || !user) {
-        throw new Error("Your session could not be verified. Please sign in again.");
+      if (!organisationId) {
+        throw new Error("No active organisation is selected.");
       }
 
-      const { data: membership, error: membershipError } = await supabase
-        .from("organisation_members")
-        .select("id, organisation_id, user_id, role, status, created_at")
-        .eq("user_id", user.id)
-        .eq("status", "ACTIVE")
-        .maybeSingle();
-
-      if (membershipError) {
-        throw membershipError;
+      if (!role) {
+        throw new Error("Your organisation role could not be verified.");
       }
-
-      if (!membership) {
-        throw new Error("No active organisation membership was found.");
-      }
-
-      const member = membership as MemberRow;
-      setCurrentRole(member.role);
-
-      const { data: organisation, error: organisationError } = await supabase
-        .from("organisations")
-        .select("name")
-        .eq("id", member.organisation_id)
-        .maybeSingle();
-
-      if (organisationError) {
-        throw organisationError;
-      }
-
-      setOrganisationName(organisation?.name ?? "Organisation");
 
       const { data: memberRows, error: membersError } = await supabase
         .from("organisation_members")
         .select("id, organisation_id, user_id, role, status, created_at")
-        .eq("organisation_id", member.organisation_id)
+        .eq("organisation_id", organisationId)
         .order("created_at", { ascending: false });
 
       if (membersError) {
@@ -152,11 +124,11 @@ export default function OrganisationPage() {
 
       let requestRows: JoinRequest[] = [];
 
-      if (member.role === "ORG_ADMIN") {
+      if (role === "ORG_ADMIN") {
         const { data, error: requestsError } = await supabase
           .from("organisation_join_requests")
           .select("id, organisation_id, user_id, status, requested_at")
-          .eq("organisation_id", member.organisation_id)
+          .eq("organisation_id", organisationId)
           .eq("status", "PENDING")
           .order("requested_at", { ascending: true });
 
@@ -220,17 +192,20 @@ export default function OrganisationPage() {
         }),
       );
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Unable to load organisation data.";
-      setError(message);
+      console.error("Organisation data loading failed:", err);
+      setError(
+        "Unable to load organisation data. Please refresh and try again."
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [supabase]);
+  }, [supabase, organisationId, role]);
 
   useEffect(() => {
-    void loadData();
+    queueMicrotask(() => {
+      void loadData();
+    });
   }, [loadData]);
 
   async function reviewRequest(
@@ -265,10 +240,9 @@ export default function OrganisationPage() {
 
       await loadData(true);
     } catch (err) {
+      console.error("Join request review failed:", err);
       setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to process this join request.",
+        "Unable to process this join request. Please verify the request and try again."
       );
     } finally {
       setBusyRequestId(null);

@@ -4,28 +4,26 @@ import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
 import {
-  ArrowLeft,
-  ArrowUpRight,
-  Search,
-  Plus,
-  Users,
-  MapPin,
-  Sprout,
-  MoreHorizontal,
-  X,
-  Filter,
-  Download,
-  ChevronDown,
-  Eye,
-  Phone,
-  Mail,
-  CalendarDays,
-  Wheat,
-  CheckCircle2,
-  Clock3,
-  AlertCircle,
+ ArrowLeft,
+ Search,
+ Plus,
+ Users,
+ MapPin,
+ Sprout,
+ X,
+ Filter,
+ ChevronDown,
+ Eye,
+ Phone,
+ Mail,
+ CalendarDays,
+ Wheat,
+ CheckCircle2,
+ Clock3,
+ AlertCircle,
 } from "lucide-react";
 import LogoutButton from "@/components/auth/logout-button";
+import { useOrganisation } from "@/components/organisations/organisation-provider";
 
 type Farmer = {
   id: string;
@@ -112,10 +110,17 @@ const emptyForm = {
 
 export default function FarmersPage() {
   const supabase = useMemo(() => createClient(), []);
+  const { organisationId, role } = useOrganisation();
+  const canManageFarmers =
+    role === "ORG_ADMIN" ||
+    role === "CREDIT_OFFICER" ||
+    role === "LOAN_MANAGER";
+  const canVerifyFarmers =
+    role === "ORG_ADMIN" || role === "CREDIT_OFFICER";
 
   const [farmers, setFarmers] = useState<Farmer[]>([]);
-  const [organisationId, setOrganisationId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [retryCount, setRetryCount] = useState(0);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState("");
 
@@ -136,38 +141,12 @@ export default function FarmersPage() {
       setLoadError("");
 
       try {
-        const {
-          data: { user },
-          error: userError,
-        } = await supabase.auth.getUser();
-
-        if (userError || !user) {
-          throw new Error(
-            "Your session could not be verified. Please sign in again."
-          );
-        }
-
-        const { data: membership, error: membershipError } = await supabase
-          .from("organisation_members")
-          .select("organisation_id")
-          .eq("user_id", user.id)
-          .eq("status", "ACTIVE")
-          .maybeSingle();
-
-        if (membershipError) {
-          throw new Error("Unable to load your organisation membership.");
-        }
-
-        if (!membership) {
-          throw new Error("You do not have an active organisation membership.");
-        }
-
         const { data, error: farmersError } = await supabase
           .from("farmers")
           .select(
             "id, farmer_code, full_name, phone, email, region, district, village, farm_size_ha, primary_crop, status, created_at"
           )
-          .eq("organisation_id", membership.organisation_id)
+          .eq("organisation_id", organisationId)
           .order("created_at", { ascending: false });
 
         if (farmersError) {
@@ -175,15 +154,13 @@ export default function FarmersPage() {
         }
 
         if (!cancelled) {
-          setOrganisationId(membership.organisation_id);
           setFarmers((data ?? []).map((row) => mapDatabaseFarmer(row)));
         }
       } catch (err) {
+        console.error("Farmer records load failed:", err);
         if (!cancelled) {
           setLoadError(
-            err instanceof Error
-              ? err.message
-              : "Unable to load farmer records."
+            "Unable to load farmer records. Please refresh the page and try again."
           );
         }
       } finally {
@@ -198,7 +175,7 @@ export default function FarmersPage() {
     return () => {
       cancelled = true;
     };
-  }, [supabase]);
+  }, [supabase, organisationId, retryCount]);
 
   const filteredFarmers = useMemo(() => {
     return farmers.filter((farmer) => {
@@ -262,28 +239,37 @@ export default function FarmersPage() {
 
     try {
       if (editingFarmer) {
-        const { data: updatedRow, error: updateError } = await supabase
+        const { error: updateError } = await supabase.rpc(
+          "update_organisation_farmer",
+          {
+            p_farmer_id: editingFarmer.databaseId,
+            p_full_name: form.name.trim(),
+            p_phone: form.phone.trim(),
+            p_email: form.email.trim() || null,
+            p_region: form.region,
+            p_district: form.district.trim(),
+            p_village: form.village.trim(),
+            p_farm_size_ha: size,
+            p_primary_crop: form.crop.trim(),
+          },
+        );
+
+        if (updateError) {
+          throw new Error(updateError.message);
+        }
+
+        const { data: updatedRow, error: reloadError } = await supabase
           .from("farmers")
-          .update({
-            full_name: form.name.trim(),
-            phone: form.phone.trim(),
-            email: form.email.trim() || null,
-            region: form.region,
-            district: form.district.trim(),
-            village: form.village.trim(),
-            farm_size_ha: size,
-            primary_crop: form.crop.trim(),
-          })
-          .eq("id", editingFarmer.databaseId)
-          .eq("organisation_id", organisationId)
           .select(
             "id, farmer_code, full_name, phone, email, region, district, village, farm_size_ha, primary_crop, status, created_at"
           )
+          .eq("id", editingFarmer.databaseId)
+          .eq("organisation_id", organisationId)
           .single();
 
-        if (updateError || !updatedRow) {
+        if (reloadError || !updatedRow) {
           throw new Error(
-            updateError?.message ?? "The farmer could not be updated."
+            reloadError?.message ?? "The farmer could not be updated."
           );
         }
 
@@ -303,47 +289,39 @@ export default function FarmersPage() {
         return;
       }
 
-      let savedRow: FarmerRow | null = null;
-      let insertError: { code?: string; message: string } | null = null;
+      const { data: farmerId, error: insertError } = await supabase.rpc(
+        "register_organisation_farmer",
+        {
+          p_organisation_id: organisationId,
+          p_full_name: form.name.trim(),
+          p_phone: form.phone.trim(),
+          p_email: form.email.trim() || null,
+          p_region: form.region,
+          p_district: form.district.trim(),
+          p_village: form.village.trim(),
+          p_farm_size_ha: size,
+          p_primary_crop: form.crop.trim(),
+        },
+      );
 
-      // farmer_code is globally unique, so generate a fresh code per attempt.
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const farmerCode = `FMR-${crypto.randomUUID()
-          .slice(0, 8)
-          .toUpperCase()}`;
-
-        const result = await supabase
-          .from("farmers")
-          .insert({
-            farmer_code: farmerCode,
-            full_name: form.name.trim(),
-            phone: form.phone.trim(),
-            email: form.email.trim() || null,
-            region: form.region,
-            district: form.district.trim(),
-            village: form.village.trim(),
-            farm_size_ha: size,
-            primary_crop: form.crop.trim(),
-            status: "Pending",
-            organisation_id: organisationId,
-          })
-          .select(
-            "id, farmer_code, full_name, phone, email, region, district, village, farm_size_ha, primary_crop, status, created_at"
-          )
-          .single();
-
-        savedRow = result.data;
-        insertError = result.error;
-
-        if (!insertError) break;
-
-        // Retry only when the unique farmer code collides.
-        if (insertError.code !== "23505") break;
-      }
-
-      if (insertError || !savedRow) {
+      if (insertError || !farmerId) {
         throw new Error(
           insertError?.message ?? "The farmer could not be saved."
+        );
+      }
+
+      const { data: savedRow, error: reloadError } = await supabase
+        .from("farmers")
+        .select(
+          "id, farmer_code, full_name, phone, email, region, district, village, farm_size_ha, primary_crop, status, created_at"
+        )
+        .eq("id", farmerId)
+        .eq("organisation_id", organisationId)
+        .single();
+
+      if (reloadError || !savedRow) {
+        throw new Error(
+          reloadError?.message ?? "The farmer could not be saved."
         );
       }
 
@@ -356,10 +334,11 @@ export default function FarmersPage() {
       setRegion("All regions");
       setStatus("All statuses");
     } catch (err) {
+      console.error("Farmer save failed:", err);
       setError(
-        err instanceof Error
+        err instanceof Error && err.message
           ? err.message
-          : "Unable to register this farmer."
+          : "Unable to save the farmer record. Please check your details and try again."
       );
     } finally {
       setSaving(false);
@@ -422,6 +401,7 @@ export default function FarmersPage() {
             </p>
           </div>
 
+          {canManageFarmers && (
           <div className="flex flex-wrap gap-3">
             <button
               onClick={() => {
@@ -436,6 +416,7 @@ export default function FarmersPage() {
               Register farmer
             </button>
           </div>
+          )}
         </div>
 
         <section className="mb-7 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -476,9 +457,17 @@ export default function FarmersPage() {
         )}
 
         {loadError && (
-          <p className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-            Could not load farmers: {loadError}
-          </p>
+          <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            <p>Could not load farmers: {loadError}</p>
+            <button
+              type="button"
+              onClick={() => setRetryCount((count) => count + 1)}
+              disabled={loading}
+              className="mt-3 rounded-lg bg-red-700 px-4 py-2 font-medium text-white disabled:opacity-50"
+            >
+              {loading ? "Retrying..." : "Try again"}
+            </button>
+          </div>
         )}
 
         <section className="overflow-hidden rounded-2xl border border-[#e4ebe7] bg-white shadow-[0_2px_8px_rgba(20,55,40,0.025)]">
@@ -645,7 +634,7 @@ export default function FarmersPage() {
         <div className="mt-5 flex items-start gap-3 rounded-xl border border-[#e4ece6] bg-[#f0f6f2] p-4">
           <AlertCircle className="mt-0.5 shrink-0 text-[#438361]" size={17} />
           <p className="text-xs leading-5 text-[#71877a]">
-            Farmer profiles are stored securely in your organisation's database.
+            Farmer profiles are stored securely in your organisation&apos;s database.
             Access is controlled by your organisation membership and permissions.
           </p>
         </div>
@@ -685,6 +674,7 @@ export default function FarmersPage() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="Full name *">
                     <input
+                      required
                       value={form.name}
                       onChange={(e) =>
                         setForm({ ...form, name: e.target.value })
@@ -695,6 +685,7 @@ export default function FarmersPage() {
                   </Field>
                   <Field label="Phone number *">
                     <input
+                      required
                       value={form.phone}
                       onChange={(e) =>
                         setForm({ ...form, phone: e.target.value })
@@ -724,6 +715,7 @@ export default function FarmersPage() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="Region *">
                     <select
+                      required
                       value={form.region}
                       onChange={(e) =>
                         setForm({ ...form, region: e.target.value })
@@ -740,6 +732,7 @@ export default function FarmersPage() {
                   </Field>
                   <Field label="District *">
                     <input
+                      required
                       value={form.district}
                       onChange={(e) =>
                         setForm({ ...form, district: e.target.value })
@@ -750,6 +743,7 @@ export default function FarmersPage() {
                   </Field>
                   <Field label="Village / Ward *">
                     <input
+                      required
                       value={form.village}
                       onChange={(e) =>
                         setForm({ ...form, village: e.target.value })
@@ -769,8 +763,9 @@ export default function FarmersPage() {
                   <Field label="Farm size (hectares) *">
                     <input
                       type="number"
-                      min="0.1"
-                      step="0.1"
+                      required
+                      min="0"
+                      step="any"
                       value={form.farmSize}
                       onChange={(e) =>
                         setForm({ ...form, farmSize: e.target.value })
@@ -885,6 +880,7 @@ export default function FarmersPage() {
                 </div>
               </div>
 
+              {canManageFarmers && (
               <button
                 type="button"
                 onClick={() => {
@@ -910,6 +906,66 @@ export default function FarmersPage() {
               >
                 Edit farmer details
               </button>
+              )}
+              {canVerifyFarmers && selectedFarmer.status === "Pending" && (
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await supabase.rpc("review_organisation_farmer", {
+                        p_farmer_id: selectedFarmer.databaseId,
+                        p_decision: "VERIFIED",
+                      });
+                      setRetryCount((count) => count + 1);
+                      setSelectedFarmer(null);
+                    }}
+                    className="rounded-xl bg-[#106c4b] px-4 py-3 text-sm font-semibold text-white"
+                  >
+                    Verify farmer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await supabase.rpc("review_organisation_farmer", {
+                        p_farmer_id: selectedFarmer.databaseId,
+                        p_decision: "REJECTED",
+                      });
+                      setRetryCount((count) => count + 1);
+                      setSelectedFarmer(null);
+                    }}
+                    className="rounded-xl border border-red-200 px-4 py-3 text-sm font-semibold text-red-700"
+                  >
+                    Reject farmer
+                  </button>
+                </div>
+              )}
+              {canManageFarmers && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const result = await supabase.rpc("create_farmer_link_invitation", {
+                      p_organisation_farmer_id: selectedFarmer.databaseId,
+                      p_invited_phone: selectedFarmer.phone,
+                      p_expires_in_hours: 72,
+                    });
+                    if (result.error) {
+                      window.alert("Unable to create a farmer invitation.");
+                      return;
+                    }
+                    const token = Array.isArray(result.data)
+                      ? result.data[0]?.invitation_token
+                      : null;
+                    window.alert(
+                      token
+                        ? `Invitation created. Share this token with the farmer: ${token}`
+                        : "Invitation created.",
+                    );
+                  }}
+                  className="mt-3 w-full rounded-xl border border-[#dce9e0] px-4 py-3 text-sm font-semibold text-[#16734f]"
+                >
+                  Invite farmer to link account
+                </button>
+              )}
 
               <div className="mt-8 space-y-5">
                 <Detail

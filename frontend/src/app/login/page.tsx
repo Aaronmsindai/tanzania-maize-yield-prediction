@@ -33,7 +33,7 @@ export default function LoginPage() {
         return;
       }
 
-      router.replace("/");
+      router.replace("/continue");
       router.refresh();
     } catch {
       setError("Something went wrong. Please try again.");
@@ -61,8 +61,7 @@ export default function LoginPage() {
         });
 
       if (resetError) {
-        console.error("Supabase password reset error:", resetError);
-        setError(`Password reset failed: ${resetError.message}`);
+        setError("Unable to send a password reset email. Please try again later.");
         return;
       }
 

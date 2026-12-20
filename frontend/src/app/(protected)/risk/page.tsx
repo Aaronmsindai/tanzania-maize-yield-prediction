@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import LogoutButton from "@/components/auth/logout-button";
 import { createClient } from "@/lib/supabase/client";
+import { useOrganisation } from "@/components/organisations/organisation-provider";
 
 type RiskLevel = "Critical" | "High" | "Medium" | "Low";
 
@@ -150,8 +151,9 @@ function riskMessage(risk: RiskLevel, daysOverdue: number, daysToNextDue: number
 }
 
 export default function RiskPage() {
+  const { organisationId, organisationName } = useOrganisation();
+
   const [cases, setCases] = useState<RiskCase[]>([]);
-  const [organisationName, setOrganisationName] = useState("Your organisation");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All risks");
   const [selected, setSelected] = useState<RiskCase | null>(null);
@@ -161,43 +163,27 @@ export default function RiskPage() {
   const [notice, setNotice] = useState("");
 
   const loadRiskData = useCallback(async (isRefresh = false) => {
+    await Promise.resolve();
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
 
     setError("");
+    setSelected(null);
+    setCases([]);
+
     const supabase = createClient();
 
     try {
-      const { data: authData, error: authError } = await supabase.auth.getUser();
-      if (authError) throw authError;
-      if (!authData.user) throw new Error("Your session has expired. Please sign in again.");
-
-      const { data: membership, error: membershipError } = await supabase
-        .from("organisation_members")
-        .select("organisation_id, role, status")
-        .eq("user_id", authData.user.id)
-        .eq("status", "ACTIVE")
-        .maybeSingle();
-
-      if (membershipError) throw membershipError;
-      if (!membership?.organisation_id) {
-        throw new Error("No active organisation membership was found for your account.");
+      if (!organisationId) {
+        throw new Error("Please select an active organisation.");
       }
 
-      const organisationId = membership.organisation_id;
-
       const [
-        organisationResult,
         loansResult,
         farmersResult,
         schedulesResult,
         paymentsResult,
       ] = await Promise.all([
-        supabase
-          .from("organisations")
-          .select("name")
-          .eq("id", organisationId)
-          .maybeSingle(),
         supabase
           .from("loans")
           .select("id, farmer_id, principal, total_repayment, status, organisation_id")
@@ -217,13 +203,10 @@ export default function RiskPage() {
           .eq("organisation_id", organisationId),
       ]);
 
-      if (organisationResult.error) throw organisationResult.error;
       if (loansResult.error) throw loansResult.error;
       if (farmersResult.error) throw farmersResult.error;
       if (schedulesResult.error) throw schedulesResult.error;
       if (paymentsResult.error) throw paymentsResult.error;
-
-      setOrganisationName(organisationResult.data?.name || "Your organisation");
 
       const loans = (loansResult.data || []) as LoanRow[];
       const farmers = (farmersResult.data || []) as FarmerRow[];
@@ -345,15 +328,19 @@ export default function RiskPage() {
       setCases(mappedCases);
     } catch (err) {
       console.error("Risk monitoring load error:", err);
-      setError(err instanceof Error ? err.message : "Unable to load risk monitoring data.");
+      setError(
+        "Unable to load risk monitoring data. Please try again."
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [organisationId]);
 
   useEffect(() => {
-    void loadRiskData();
+    queueMicrotask(() => {
+      void loadRiskData();
+    });
   }, [loadRiskData]);
 
   const criticalCount = cases.filter(c => c.risk === "Critical").length;
@@ -491,6 +478,9 @@ export default function RiskPage() {
           <div className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             <p className="font-semibold">Unable to load risk data</p>
             <p className="mt-1">{error}</p>
+            <p className="mt-1 text-xs">
+              Your risk data has not been updated. Use Try again to reload it.
+            </p>
             <button
               onClick={() => void loadRiskData(true)}
               className="mt-3 font-semibold underline"

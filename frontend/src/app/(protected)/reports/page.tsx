@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import LogoutButton from "@/components/auth/logout-button";
 import { createClient } from "@/lib/supabase/client";
+import { useOrganisation } from "@/components/organisations/organisation-provider";
 import {
   ResponsiveContainer,
   AreaChart,
@@ -92,9 +93,9 @@ const escapeCsv = (value: string | number) =>
 
 export default function ReportsPage() {
   const supabase = useMemo(() => createClient(), []);
+  const { organisationId, organisationName } = useOrganisation();
   const [period, setPeriod] = useState("12 months");
   const [region, setRegion] = useState("All regions");
-  const [organisationName, setOrganisationName] = useState("Your organisation");
   const [farmers, setFarmers] = useState<Farmer[]>([]);
   const [loans, setLoans] = useState<Loan[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -105,26 +106,24 @@ export default function ReportsPage() {
   const [error, setError] = useState("");
 
   const loadReport = useCallback(async (isRefresh = false) => {
+    await Promise.resolve();
     if (isRefresh) setRefreshing(true);
-    else setLoading(true);
+    else {
+      setLoading(true);
+      setFarmers([]);
+      setLoans([]);
+      setPayments([]);
+      setSchedules([]);
+      setApplications([]);
+    }
     setError("");
 
     try {
-      const { data: authData, error: authError } = await supabase.auth.getUser();
-      if (authError || !authData.user) throw new Error("Your session could not be verified. Please sign in again.");
+      if (!organisationId) {
+        throw new Error("No active organisation is selected.");
+      }
 
-      const { data: membership, error: membershipError } = await supabase
-        .from("organisation_members")
-        .select("organisation_id, status")
-        .eq("user_id", authData.user.id)
-        .eq("status", "ACTIVE")
-        .maybeSingle();
-      if (membershipError) throw membershipError;
-      if (!membership?.organisation_id) throw new Error("No active organisation membership was found for this account.");
-
-      const organisationId = membership.organisation_id as string;
-      const [organisationResult, farmerResult, loanResult, paymentResult, scheduleResult, applicationResult] = await Promise.all([
-        supabase.from("organisations").select("name").eq("id", organisationId).maybeSingle(),
+      const [farmerResult, loanResult, paymentResult, scheduleResult, applicationResult] = await Promise.all([
         supabase.from("farmers").select("id, farmer_code, full_name, region").eq("organisation_id", organisationId),
         supabase.from("loans").select("id, farmer_id, principal, total_repayment, status, start_date").eq("organisation_id", organisationId),
         supabase.from("loan_payments").select("id, loan_id, amount, payment_date").eq("organisation_id", organisationId),
@@ -132,10 +131,9 @@ export default function ReportsPage() {
         supabase.from("loan_applications").select("id, date, region, loan_amount, workflow_status, farmer_id").eq("organisation_id", organisationId),
       ]);
 
-      const failed = [organisationResult, farmerResult, loanResult, paymentResult, scheduleResult, applicationResult].find((result) => result.error);
+      const failed = [farmerResult, loanResult, paymentResult, scheduleResult, applicationResult].find((result) => result.error);
       if (failed?.error) throw failed.error;
 
-      setOrganisationName(organisationResult.data?.name || "Your organisation");
       setFarmers((farmerResult.data || []) as Farmer[]);
       setLoans((loanResult.data || []) as Loan[]);
       setPayments((paymentResult.data || []) as Payment[]);
@@ -143,15 +141,19 @@ export default function ReportsPage() {
       setApplications((applicationResult.data || []) as Application[]);
     } catch (loadError) {
       console.error("Reports loading failed:", loadError);
-      setError(loadError instanceof Error ? loadError.message : "Unable to load portfolio reports.");
+      setError(
+        "Unable to load portfolio reports. Please refresh the page and try again."
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [supabase]);
+  }, [supabase, organisationId]);
 
   useEffect(() => {
-    void loadReport();
+    queueMicrotask(() => {
+      void loadReport();
+    });
   }, [loadReport]);
 
   const farmerById = useMemo(() => new Map(farmers.map((farmer) => [farmer.id, farmer])), [farmers]);
@@ -364,7 +366,14 @@ export default function ReportsPage() {
           </div>
         </section>
 
-        {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-700">{error}</div>}
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-700"
+          >
+            {error} Use the Refresh button above to try again.
+          </div>
+        )}
 
         <section className="flex flex-col gap-3 rounded-2xl border border-[#e0eae3] bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
           <div>

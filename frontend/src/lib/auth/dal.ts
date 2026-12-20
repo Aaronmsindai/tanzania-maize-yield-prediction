@@ -1,8 +1,13 @@
 import "server-only";
 
 import { cache } from "react";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { loadAccountContext } from "@/lib/auth/account-context";
+import { resolveOrganisationMemberships } from "@/lib/organisations/membership";
+
+const ACTIVE_ORGANISATION_COOKIE = "agri_active_organisation";
 
 export const verifySession = cache(async () => {
   const supabase = await createClient();
@@ -16,42 +21,60 @@ export const verifySession = cache(async () => {
     redirect("/login");
   }
 
-  const { data: membership, error: membershipError } =
-    await supabase
-      .from("organisation_members")
-      .select("organisation_id, role, status")
-      .eq("user_id", userId)
-      .eq("status", "ACTIVE")
-      .maybeSingle();
+  const { data: memberships, error: membershipError } = await supabase
+    .from("organisation_members")
+    .select("organisation_id, role, status")
+    .eq("user_id", userId)
+    .eq("status", "ACTIVE");
 
   if (membershipError) {
-    throw new Error("Unable to verify organisation membership.");
+    throw new Error("Unable to verify organisation memberships.");
   }
 
-  if (!membership) {
-    redirect("/access-denied");
+  if (!memberships?.length) {
+    const account = await loadAccountContext();
+    redirect(account?.destination ?? "/login");
   }
 
-  const { data: organisation, error: organisationError } =
+  const organisationIds = memberships.map(
+    (membership) => membership.organisation_id,
+  );
+
+  const { data: organisations, error: organisationError } =
     await supabase
       .from("organisations")
       .select("id, name, status")
-      .eq("id", membership.organisation_id)
-      .eq("status", "ACTIVE")
-      .maybeSingle();
+      .in("id", organisationIds)
+      .eq("status", "ACTIVE");
 
   if (organisationError) {
     throw new Error("Unable to verify organisation status.");
   }
 
-  if (!organisation) {
-    redirect("/access-denied");
+  const cookieStore = await cookies();
+  const requestedOrganisationId = cookieStore.get(
+    ACTIVE_ORGANISATION_COOKIE
+  )?.value;
+
+  const {
+    memberships: validMemberships,
+    selectedMembership,
+  } = resolveOrganisationMemberships(
+    memberships ?? [],
+    organisations ?? [],
+    requestedOrganisationId
+  );
+
+  if (!selectedMembership) {
+    const account = await loadAccountContext();
+    redirect(account?.destination ?? "/login");
   }
 
   return {
     userId,
-    organisationId: organisation.id,
-    organisationName: organisation.name,
-    role: membership.role,
+    memberships: validMemberships,
+    organisationId: selectedMembership.organisationId,
+    organisationName: selectedMembership.organisationName,
+    role: selectedMembership.role,
   };
 });

@@ -3,24 +3,25 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft,
-  Plus,
-  Search,
-  FileText,
-  Clock3,
-  CheckCircle2,
-  AlertTriangle,
-  X,
-  Eye,
-  MapPin,
-  Sprout,
-  CalendarDays,
-  Wallet,
-  Calculator,
-  ChevronDown,
+ ArrowLeft,
+ Plus,
+ Search,
+ FileText,
+ Clock3,
+ CheckCircle2,
+ AlertTriangle,
+ X,
+ Eye,
+ MapPin,
+ Sprout,
+ Wallet,
+ Calculator,
+ ChevronDown,
 } from "lucide-react";
 import LogoutButton from "@/components/auth/logout-button";
 import { createClient } from "@/lib/supabase/client";
+import { calculateLoanAssessment } from "@/lib/financial/loan-calculations";
+import { useOrganisation } from "@/components/organisations/organisation-provider";
 
 type ApplicationStatus =
   | "Submitted"
@@ -185,10 +186,9 @@ function mapDatabaseApplication(
 
 export default function ApplicationsPage() {
   const supabase = useMemo(() => createClient(), []);
+  const { organisationId, role: organisationRole } = useOrganisation();
   const [applications, setApplications] = useState<Application[]>([]);
   const [farmers, setFarmers] = useState<FarmerOption[]>([]);
-  const [organisationId, setOrganisationId] = useState<string | null>(null);
-  const [organisationRole, setOrganisationRole] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -213,37 +213,18 @@ export default function ApplicationsPage() {
 
     async function loadApplications() {
       try {
-        const {
-          data: { user },
-          error: userError,
-        } = await supabase.auth.getUser();
+        const orgId = organisationId;
 
-        if (userError || !user) {
-          throw new Error("Your session could not be verified. Please sign in again.");
+        if (!orgId) {
+          throw new Error("No active organisation is selected.");
         }
-
-        const { data: membership, error: membershipError } = await supabase
-          .from("organisation_members")
-          .select("organisation_id, role")
-          .eq("user_id", user.id)
-          .eq("status", "ACTIVE")
-          .maybeSingle();
-
-        if (membershipError) {
-          throw new Error("Unable to load your organisation membership.");
-        }
-
-        if (!membership) {
-          throw new Error("You do not have an active organisation membership.");
-        }
-
-        const orgId = membership.organisation_id;
 
         const [farmerResult, applicationResult] = await Promise.all([
           supabase
             .from("farmers")
             .select("id, farmer_code, full_name, region, farm_size_ha, primary_crop")
             .eq("organisation_id", orgId)
+            .eq("status", "Active")
             .order("created_at", { ascending: false }),
           supabase
             .from("loan_applications")
@@ -276,8 +257,6 @@ export default function ApplicationsPage() {
           );
 
         if (!cancelled) {
-          setOrganisationId(orgId);
-          setOrganisationRole(membership.role);
           setFarmers(loadedFarmers);
           setApplications(loadedApplications);
           setForm((current) => ({
@@ -286,9 +265,10 @@ export default function ApplicationsPage() {
           }));
         }
       } catch (err) {
+        console.error("Application records loading failed:", err);
         if (!cancelled) {
           setLoadError(
-            err instanceof Error ? err.message : "Unable to load application records."
+            "Unable to load application records. Please refresh and try again."
           );
         }
       } finally {
@@ -301,7 +281,7 @@ export default function ApplicationsPage() {
     return () => {
       cancelled = true;
     };
-  }, [supabase]);
+  }, [supabase, organisationId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -347,23 +327,27 @@ export default function ApplicationsPage() {
     (farmer) => String(farmer.id) === form.farmerId
   );
 
-  const amount = Number(form.amount) || 0;
-  const term = Number(form.term) || 0;
-  const interest = Number(form.interest) || 0;
-  const revenue = Number(form.revenue) || 0;
-  const expenses = Number(form.expenses) || 0;
+  const amount = Number(form.amount);
+  const term = Number(form.term);
+  const interest = Number(form.interest);
+  const revenue = Number(form.revenue);
+  const expenses = Number(form.expenses);
 
-  const netIncome = revenue - expenses;
-  const totalRepayment = amount * (1 + (interest / 100) * (term / 12));
-  const monthlyRepayment = term > 0 ? totalRepayment / term : 0;
-  const coverage = totalRepayment > 0 ? netIncome / totalRepayment : 0;
+  const assessment = calculateLoanAssessment({
+    amount,
+    termMonths: term,
+    annualInterestRate: interest,
+    grossRevenue: revenue,
+    operatingExpenses: expenses,
+  });
 
-  const affordability =
-    netIncome <= 0 || coverage < 1
-      ? "Low affordability"
-      : coverage < 1.25
-        ? "Further review suggested"
-        : "Indicative affordability";
+  const {
+    netFarmIncome: netIncome,
+    estimatedRepayment: totalRepayment,
+    monthlyRepayment,
+    repaymentCoverage: coverage,
+    affordability,
+  } = assessment;
 
   const filtered = useMemo(() => {
     const term = search.toLowerCase();
@@ -401,6 +385,7 @@ export default function ApplicationsPage() {
 
   async function submitApplication(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving) return;
     setError("");
 
     if (!organisationId) {
@@ -414,6 +399,12 @@ export default function ApplicationsPage() {
     }
 
     if (
+      !Number.isFinite(amount) ||
+      !Number.isFinite(term) ||
+      !Number.isInteger(term) ||
+      !Number.isFinite(interest) ||
+      !Number.isFinite(revenue) ||
+      !Number.isFinite(expenses) ||
       amount <= 0 ||
       term <= 0 ||
       interest < 0 ||
@@ -463,7 +454,7 @@ export default function ApplicationsPage() {
         .single();
 
       if (insertError) {
-        throw new Error(insertError.message);
+        throw new Error("Unable to save this application. Please check the details and try again.");
       }
 
       const savedApplication = mapDatabaseApplication(
@@ -481,11 +472,8 @@ export default function ApplicationsPage() {
       setFilter("All statuses");
       setSelected(savedApplication);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? `Unable to save application: ${err.message}`
-          : "Unable to save this application."
-      );
+      console.error("Application submission failed:", err);
+      setError("Unable to save this application. Please check the details and try again.");
     } finally {
       setSaving(false);
     }
@@ -519,7 +507,7 @@ export default function ApplicationsPage() {
   }
 
   async function reviewApplication(decision: "APPROVED" | "REJECTED" | "NEEDS_INFORMATION") {
-    if (!selected) return;
+    if (!selected || reviewSaving) return;
 
     setWorkflowError("");
 
@@ -559,16 +547,15 @@ export default function ApplicationsPage() {
       setOverrideJustification("");
       await refreshSelectedApplication();
     } catch (err) {
-      setWorkflowError(
-        err instanceof Error ? err.message : "Unable to submit this review."
-      );
+      console.error("Application review failed:", err);
+      setWorkflowError("Unable to submit this review. Please verify your decision and try again.");
     } finally {
       setReviewSaving(false);
     }
   }
 
   async function disburseApplication() {
-    if (!selected) return;
+    if (!selected || reviewSaving) return;
 
     setWorkflowError("");
 
@@ -594,9 +581,8 @@ export default function ApplicationsPage() {
       setWorkflowError("");
       window.alert(`Loan authorised successfully. New loan ID: ${data}`);
     } catch (err) {
-      setWorkflowError(
-        err instanceof Error ? err.message : "Unable to authorise this loan."
-      );
+      console.error("Loan authorisation failed:", err);
+      setWorkflowError("Unable to authorise this loan. Please verify the application and try again.");
     } finally {
       setReviewSaving(false);
     }
@@ -876,6 +862,7 @@ export default function ApplicationsPage() {
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Field label="Registered farmer *">
                       <select
+                        required
                         value={form.farmerId}
                         onChange={(event) =>
                           setForm({ ...form, farmerId: event.target.value })
@@ -911,6 +898,7 @@ export default function ApplicationsPage() {
                       <input
                         type="number"
                         min="1"
+                        required
                         value={form.amount}
                         onChange={(event) =>
                           setForm({ ...form, amount: event.target.value })
@@ -940,6 +928,7 @@ export default function ApplicationsPage() {
                         min="0"
                         max="100"
                         step="0.1"
+                        required
                         value={form.interest}
                         onChange={(event) =>
                           setForm({ ...form, interest: event.target.value })
@@ -983,6 +972,7 @@ export default function ApplicationsPage() {
                       <input
                         type="number"
                         min="0"
+                        required
                         value={form.revenue}
                         onChange={(event) =>
                           setForm({ ...form, revenue: event.target.value })
@@ -994,6 +984,7 @@ export default function ApplicationsPage() {
                       <input
                         type="number"
                         min="0"
+                        required
                         value={form.expenses}
                         onChange={(event) =>
                           setForm({ ...form, expenses: event.target.value })
@@ -1238,6 +1229,7 @@ export default function ApplicationsPage() {
                         Loan start date
                         <input
                           type="date"
+                          required
                           value={loanStartDate}
                           onChange={(event) => setLoanStartDate(event.target.value)}
                           className="mt-2 w-full rounded-lg border border-[#dfe8e2] p-3 text-sm"

@@ -85,13 +85,14 @@ export default function RegisterPage() {
       });
 
       if (signUpError) {
-        setError(signUpError.message);
+        console.error("Registration sign-up failed:", signUpError);
+        setError("Unable to create your account. Check your details and try again. If you already registered, please sign in.");
         return;
       }
 
       if (data.session) {
         const result = mode === "create"
-          ? await supabase.rpc("create_organisation_for_current_user", {
+          ? await supabase.rpc("submit_organisation_application", {
               p_name: name.trim(),
               p_slug: cleanSlug,
               p_country: country.trim() || "Tanzania",
@@ -101,7 +102,12 @@ export default function RegisterPage() {
             });
 
         if (result.error) {
-          setError(result.error.message);
+          console.error("Organisation registration request failed:", result.error);
+          setError(
+            mode === "create"
+              ? "Unable to create your organisation. Please check the details and try again."
+              : "Unable to submit your organisation access request. Please check the organisation slug and try again."
+          );
           return;
         }
 
@@ -111,14 +117,13 @@ export default function RegisterPage() {
         });
 
         if (mode === "create") {
-          router.replace("/");
+          router.replace("/account/application");
           router.refresh();
-        } else {
-          setMessage(
-            "Your organisation access request has been submitted. An organisation administrator must approve it before you can access the dashboard.",
-          );
+          return;
         }
 
+        router.replace("/account/access-request");
+        router.refresh();
         return;
       }
 
@@ -288,7 +293,7 @@ export default function RegisterPage() {
               {loading
                 ? "Creating account..."
                 : mode === "create"
-                  ? "Create account and organisation"
+                  ? "Create account and apply for organisation approval"
                   : "Create account and request access"}
             </button>
           </form>

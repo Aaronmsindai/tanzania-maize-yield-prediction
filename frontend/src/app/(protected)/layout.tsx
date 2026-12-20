@@ -1,6 +1,7 @@
 import { Suspense, type ReactNode } from "react";
 import { io } from "next/cache";
 import { verifySession } from "@/lib/auth/dal";
+import OrganisationProvider from "@/components/organisations/organisation-provider";
 
 export default function ProtectedLayout({
   children,
@@ -28,7 +29,17 @@ async function AuthenticatedContent({
   children: ReactNode;
 }) {
   await io();
-  await verifySession();
 
-  return children;
+  const session = await verifySession();
+
+  return (
+    <OrganisationProvider
+      memberships={session.memberships}
+      organisationId={session.organisationId}
+      organisationName={session.organisationName}
+      role={session.role}
+    >
+      {children}
+    </OrganisationProvider>
+  );
 }
