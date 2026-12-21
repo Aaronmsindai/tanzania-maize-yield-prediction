@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { withLocalApply } from "./offline-conflict";
 import { offlineStorageKey } from "./offline-owner";
 
 export type OfflineKind =
@@ -125,6 +126,24 @@ export async function removeAcceptedCapture(id: string) {
 export async function retryFailedCaptures() {
   const queue = memoryQueue.map((item) =>
     item.status === "failed" ? { ...item, status: "queued" as const } : item,
+  );
+  await persist(queue);
+}
+
+export async function keepServerConflict(id: string) {
+  await persist(memoryQueue.filter((item) => item.id !== id));
+}
+
+export async function applyLocalConflict(id: string) {
+  const queue = memoryQueue.map((item) =>
+    item.id === id
+      ? {
+          ...item,
+          status: "queued" as const,
+          payload: withLocalApply(item.payload),
+          lastError: undefined,
+        }
+      : item,
   );
   await persist(queue);
 }

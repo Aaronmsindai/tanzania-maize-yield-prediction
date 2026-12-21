@@ -18,3 +18,7 @@ export function canRecordFieldVisits(role: string | null) {
 export function canRecordRepayments(role: string | null) {
   return role === "ORG_ADMIN" || role === "LOAN_MANAGER";
 }
+
+export function canDisburseLoans(role: string | null) {
+  return role === "ORG_ADMIN" || role === "LOAN_MANAGER";
+}

@@ -25,15 +25,20 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase, supabaseConfigured } from "./src/lib/supabase";
 import { resolveMobileAccountDestination } from "./src/lib/account-routing";
 import {
+  canDisburseLoans,
   canRecordFieldVisits,
   canRecordRepayments,
   canRegisterFarmers,
   canReviewApplications,
 } from "./src/lib/permissions";
+import { seenUpdatedAtForSync } from "./src/lib/offline-conflict";
 import {
+  applyLocalConflict,
   bindOfflineQueueOwner,
   enqueueOfflineCapture,
+  keepServerConflict,
   listOfflineCaptures,
+  markOfflineCaptureConflict,
   retryFailedCaptures,
   syncOfflineCaptures,
 } from "./src/lib/offline-queue";
@@ -160,12 +165,19 @@ export default function App() {
   const [organisationNotifications, setOrganisationNotifications] = useState<Array<{ id: string; title: string; body: string; read_at: string | null }>>([]);
   const [orgProfileName, setOrgProfileName] = useState("");
   const [orgProfileCountry, setOrgProfileCountry] = useState("");
+  const [loanStartDate, setLoanStartDate] = useState("");
+  const [planId, setPlanId] = useState("STARTER");
+  const [plans, setPlans] = useState<Array<{ plan_id: string; name: string }>>([]);
+  const [queueItems, setQueueItems] = useState(listOfflineCaptures());
 
   useEffect(() => {
     void AsyncStorage.getItem("agricredit.locale").then((stored) => {
       if (stored === "sw" || stored === "en") setLocale(stored);
     });
-    void bindOfflineQueueOwner(null).then((items) => setQueueCount(items.length));
+    void bindOfflineQueueOwner(null).then((items) => {
+      setQueueItems(items);
+      setQueueCount(items.length);
+    });
 
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
       if (workspace === "farmer" && farmerTab !== "home") {
@@ -237,10 +249,16 @@ export default function App() {
     if (!session) {
       setWorkspace("login");
       setRole(null);
-      void bindOfflineQueueOwner(null).then((items) => setQueueCount(items.length));
+      void bindOfflineQueueOwner(null).then((items) => {
+        setQueueItems(items);
+        setQueueCount(items.length);
+      });
       return;
     }
-    void bindOfflineQueueOwner(session.user.id).then((items) => setQueueCount(items.length));
+    void bindOfflineQueueOwner(session.user.id).then((items) => {
+      setQueueItems(items);
+      setQueueCount(items.length);
+    });
     void loadWorkspace();
   }, [session]);
 
@@ -357,10 +375,15 @@ export default function App() {
           });
         }
         if (membership.role === "ORG_ADMIN") {
-          const invoiceRows = await supabase.from("billing_invoices").select("id, amount_tzs, status, due_date").eq("organisation_id", orgId);
+          const [invoiceRows, planRows] = await Promise.all([
+            supabase.from("billing_invoices").select("id, amount_tzs, status, due_date").eq("organisation_id", orgId),
+            supabase.rpc("list_public_plan_catalogue"),
+          ]);
           setInvoices((invoiceRows.data ?? []) as Array<Record<string, string | number | null>>);
+          setPlans(Array.isArray(planRows.data) ? planRows.data : []);
         } else {
           setInvoices([]);
+          setPlans([]);
         }
         const upcoming = (scheduleRows.data ?? []).filter((row) => Number(row.amount_paid) < Number(row.amount_due));
         if (upcoming.length > 0) {
@@ -380,8 +403,15 @@ export default function App() {
       setError("Unable to load this workspace. Check your connection and try again.");
     } finally {
       setLoading(false);
+      setQueueItems(listOfflineCaptures());
       setQueueCount(listOfflineCaptures().length);
     }
+  }
+
+  function refreshQueue() {
+    const items = listOfflineCaptures();
+    setQueueItems(items);
+    setQueueCount(items.length);
   }
 
   async function handleSignIn() {
@@ -444,6 +474,7 @@ export default function App() {
 
   async function handleSignOut() {
     await bindOfflineQueueOwner(null);
+    setQueueItems([]);
     setQueueCount(0);
     await supabase.auth.signOut();
   }
@@ -537,23 +568,26 @@ export default function App() {
       return;
     }
     const clientId = `crop-${Date.now()}`;
+    const payload = {
+      farmId: selectedFarmId,
+      cropId: "",
+      crop: cropName,
+      season,
+      plantingMonth,
+      harvestDate,
+      saleDate,
+      seenUpdatedAt: "",
+      gps,
+    };
     if (!session) {
       await enqueueOfflineCapture({
         id: clientId,
         kind: "crop_cycle",
-        payload: {
-          farmId: selectedFarmId,
-          crop: cropName,
-          season,
-          plantingMonth,
-          harvestDate,
-          saleDate,
-          gps,
-        },
+        payload,
         createdAt: new Date().toISOString(),
       });
       setNotice(copy.queued);
-      setQueueCount(listOfflineCaptures().length);
+      refreshQueue();
       return;
     }
     const { data: cropId, error: cropError } = await supabase.rpc("add_own_farm_crop_capture", {
@@ -571,10 +605,11 @@ export default function App() {
       await enqueueOfflineCapture({
         id: clientId,
         kind: "crop_cycle",
-        payload: { farmId: selectedFarmId, crop: cropName, season, plantingMonth, harvestDate, saleDate },
+        payload,
         createdAt: new Date().toISOString(),
       });
       setNotice(copy.queued);
+      refreshQueue();
       return;
     }
     await supabase.rpc("save_own_crop_cycle_checked", {
@@ -588,6 +623,58 @@ export default function App() {
       p_date_basis: "ESTIMATED",
       p_seen_updated_at: null,
     });
+    await loadWorkspace();
+  }
+
+  async function updateSelectedCropCycle() {
+    const selectedCrop = crops.find((item) => String(item.id) === selectedCropId);
+    if (!selectedCrop) {
+      setError("Select a crop before updating its cycle.");
+      return;
+    }
+    const seenUpdatedAt = selectedCrop.updated_at ? String(selectedCrop.updated_at) : "";
+    const clientId = `crop-update-${selectedCropId}`;
+    const payload = {
+      farmId: String(selectedCrop.farm_id ?? selectedFarmId),
+      cropId: selectedCropId,
+      crop: cropName,
+      season,
+      plantingMonth,
+      harvestDate,
+      saleDate,
+      seenUpdatedAt,
+    };
+    if (!session) {
+      await enqueueOfflineCapture({ id: clientId, kind: "crop_cycle", payload, createdAt: new Date().toISOString() });
+      setNotice(copy.queued);
+      refreshQueue();
+      return;
+    }
+    const { data: saved, error: saveError } = await supabase.rpc("save_own_crop_cycle_checked", {
+      p_crop_id: selectedCropId,
+      p_planting_month: plantingMonth ? Number(plantingMonth) : null,
+      p_expected_harvest_month: harvestDate ? Number(harvestDate.slice(5, 7)) : null,
+      p_expected_harvest_date: harvestDate || null,
+      p_expected_sale_date: saleDate || null,
+      p_other_income: null,
+      p_existing_obligations: null,
+      p_date_basis: "ESTIMATED",
+      p_seen_updated_at: seenUpdatedAt || null,
+    });
+    if (saveError) {
+      await enqueueOfflineCapture({ id: clientId, kind: "crop_cycle", payload, createdAt: new Date().toISOString() });
+      setNotice(copy.queued);
+      refreshQueue();
+      return;
+    }
+    if (saved === "CONFLICT") {
+      await enqueueOfflineCapture({ id: clientId, kind: "crop_cycle", payload, createdAt: new Date().toISOString() });
+      await markOfflineCaptureConflict(clientId, copy.conflict);
+      setError(copy.conflict);
+      refreshQueue();
+      return;
+    }
+    setNotice("Crop cycle updated.");
     await loadWorkspace();
   }
 
@@ -630,18 +717,22 @@ export default function App() {
         return "accepted";
       }
       if (item.kind === "crop_cycle") {
-        const { data: cropId, error: cropError } = await supabase.rpc("add_own_farm_crop_capture", {
-          p_client_id: item.id,
-          p_farm_id: item.payload.farmId,
-          p_crop: item.payload.crop,
-          p_season: item.payload.season || "2027",
-          p_planted_on: null,
-          p_harvested_on: item.payload.harvestDate || null,
-          p_yield_kg: null,
-          p_gross_revenue: null,
-          p_production_expenses: null,
-        });
-        if (cropError || !cropId) throw new Error(cropError?.message ?? "Crop sync failed");
+        let cropId = item.payload.cropId || "";
+        if (!cropId) {
+          const created = await supabase.rpc("add_own_farm_crop_capture", {
+            p_client_id: item.id,
+            p_farm_id: item.payload.farmId,
+            p_crop: item.payload.crop,
+            p_season: item.payload.season || "2027",
+            p_planted_on: null,
+            p_harvested_on: item.payload.harvestDate || null,
+            p_yield_kg: null,
+            p_gross_revenue: null,
+            p_production_expenses: null,
+          });
+          cropId = created.data ?? "";
+          if (created.error || !cropId) throw new Error(created.error?.message ?? "Crop sync failed");
+        }
         const { data: saved } = await supabase.rpc("save_own_crop_cycle_checked", {
           p_crop_id: cropId,
           p_planting_month: item.payload.plantingMonth ? Number(item.payload.plantingMonth) : null,
@@ -651,7 +742,7 @@ export default function App() {
           p_other_income: null,
           p_existing_obligations: null,
           p_date_basis: "ESTIMATED",
-          p_seen_updated_at: item.payload.seenUpdatedAt || null,
+          p_seen_updated_at: seenUpdatedAtForSync(item.payload),
         });
         return saved === "CONFLICT" ? "conflict" : "accepted";
       }
@@ -666,7 +757,7 @@ export default function App() {
       if (uploadError) throw new Error(uploadError.message);
       return "accepted";
     });
-    setQueueCount(listOfflineCaptures().length);
+    refreshQueue();
     setNotice(
       `${result.accepted} accepted. ${result.conflicts} conflict(s). ${result.failed} failed. ${copy.restartSafe}`,
     );
@@ -894,6 +985,59 @@ export default function App() {
     else await loadWorkspace();
   }
 
+  async function saveFieldVisit() {
+    if (!organisationId || !canRecordFieldVisits(role)) {
+      setError("Your role cannot record field visits.");
+      return;
+    }
+    const clientId = `visit-${Date.now()}`;
+    const payload = { note: visitNote, gps };
+    if (!session) {
+      await enqueueOfflineCapture({ id: clientId, kind: "field_visit", payload, createdAt: new Date().toISOString() });
+      setVisitNote("");
+      refreshQueue();
+      setNotice(copy.queued);
+      return;
+    }
+    const { error: visitError } = await supabase.rpc("record_field_capture", {
+      p_organisation_id: organisationId,
+      p_client_id: clientId,
+      p_kind: "field_visit",
+      p_payload: payload,
+      p_captured_at: new Date().toISOString(),
+    });
+    if (visitError) {
+      await enqueueOfflineCapture({ id: clientId, kind: "field_visit", payload, createdAt: new Date().toISOString() });
+      setVisitNote("");
+      refreshQueue();
+      setNotice(copy.queued);
+      return;
+    }
+    setVisitNote("");
+    setNotice("Field visit saved.");
+    await loadWorkspace();
+  }
+
+  async function disburseApplication(applicationId: number) {
+    if (!canDisburseLoans(role)) {
+      setError("Your role cannot authorise a loan.");
+      return;
+    }
+    if (!loanStartDate) {
+      setError("Enter the loan start date before authorising.");
+      return;
+    }
+    const { data, error: disburseError } = await supabase.rpc("disburse_approved_application", {
+      p_application_id: applicationId,
+      p_start_date: loanStartDate,
+    });
+    if (disburseError) setError(disburseError.message);
+    else {
+      setNotice(`Loan authorised. New loan ID: ${String(data)}`);
+      await loadWorkspace();
+    }
+  }
+
   async function recordPayment() {
     const { error: paymentError } = await supabase.rpc("record_loan_payment", {
       p_schedule_id: Number(selectedScheduleId),
@@ -991,6 +1135,22 @@ export default function App() {
                       >
                         <Text style={styles.buttonText}>{copy.acceptInvitation}</Text>
                       </Pressable>
+                      <Pressable
+                        style={styles.secondaryButton}
+                        onPress={() => void supabase.rpc("respond_to_staff_invitation", {
+                          p_invitation_id: invitation.invitation_id,
+                          p_decision: "REJECTED",
+                          p_invitation_token: null,
+                        }).then(({ error: invitationError }) => {
+                          if (invitationError) setError("Unable to reject this staff invitation.");
+                          else {
+                            setNotice("Staff invitation rejected.");
+                            void loadWorkspace();
+                          }
+                        })}
+                      >
+                        <Text style={styles.secondaryButtonText}>{copy.rejectInvitation}</Text>
+                      </Pressable>
                     </View>
                   ))}
                 </>
@@ -1070,6 +1230,9 @@ export default function App() {
                       <Field label="Expected harvest YYYY-MM-DD" value={harvestDate} onChange={setHarvestDate} />
                       <Field label="Expected sale YYYY-MM-DD" value={saleDate} onChange={setSaleDate} />
                       <Pressable style={styles.button} onPress={() => void saveCropCycle()}><Text style={styles.buttonText}>{copy.saveCrop}</Text></Pressable>
+                      {selectedCropId ? (
+                        <Pressable style={styles.secondaryButton} onPress={() => void updateSelectedCropCycle()}><Text style={styles.secondaryButtonText}>{copy.updateCropCycle}</Text></Pressable>
+                      ) : null}
                       {selectedCropId ? (
                         <>
                           <Field label={copy.yieldKg} value={actualYield} onChange={setActualYield} />
@@ -1210,6 +1373,18 @@ export default function App() {
                       <Text style={styles.notice}>{copy.offline}: {queueCount}. {copy.restartSafe}</Text>
                       <Pressable style={styles.button} onPress={() => void syncQueue()}><Text style={styles.buttonText}>{copy.sync}</Text></Pressable>
                       <Pressable style={styles.secondaryButton} onPress={() => void retryFailedCaptures().then(() => syncQueue())}><Text style={styles.secondaryButtonText}>Retry failed sync</Text></Pressable>
+                      {queueItems.filter((item) => item.status === "conflict").map((item) => (
+                        <View key={item.id}>
+                          <Text style={styles.error}>{item.lastError ?? copy.conflict}</Text>
+                          <Text style={styles.notice}>{item.kind} · {item.payload.crop ?? item.payload.name ?? item.id}</Text>
+                          <Pressable style={styles.secondaryButton} onPress={() => void keepServerConflict(item.id).then(() => { refreshQueue(); setNotice("The server record was kept. The local copy was discarded."); })}>
+                            <Text style={styles.secondaryButtonText}>{copy.keepServer}</Text>
+                          </Pressable>
+                          <Pressable style={styles.button} onPress={() => void applyLocalConflict(item.id).then(() => syncQueue())}>
+                            <Text style={styles.buttonText}>{copy.applyLocal}</Text>
+                          </Pressable>
+                        </View>
+                      ))}
                     </>
                   ) : null}
                 </>
@@ -1264,6 +1439,7 @@ export default function App() {
                     <>
                       <Text style={styles.notice}>{copy.yieldNote} Underwriting yield notes stay hidden from farmers.</Text>
                       <Field label="Review comment" value={reviewComment} onChange={setReviewComment} />
+                      {canDisburseLoans(role) ? <Field label={copy.loanStartDate} value={loanStartDate} onChange={setLoanStartDate} /> : null}
                       {lenderApplications.map((application) => (
                         <View key={String(application.id)}>
                           <Text style={styles.notice}>Application {String(application.id)} · {formatTzs(Number(application.loan_amount ?? 0), locale)} · {String(application.workflow_status)} · coverage {String(application.repayment_coverage ?? "n/a")}</Text>
@@ -1273,6 +1449,9 @@ export default function App() {
                               <Pressable style={styles.secondaryButton} onPress={() => void reviewApplication(Number(application.id), "NEEDS_INFORMATION")}><Text style={styles.secondaryButtonText}>{copy.needsInformation}</Text></Pressable>
                               <Pressable style={styles.secondaryButton} onPress={() => void reviewApplication(Number(application.id), "REJECTED")}><Text style={styles.secondaryButtonText}>{copy.reject}</Text></Pressable>
                             </>
+                          ) : null}
+                          {canDisburseLoans(role) && String(application.workflow_status) === "APPROVED" ? (
+                            <Pressable style={styles.button} onPress={() => void disburseApplication(Number(application.id))}><Text style={styles.buttonText}>{copy.authoriseLoan}</Text></Pressable>
                           ) : null}
                         </View>
                       ))}
@@ -1302,10 +1481,21 @@ export default function App() {
                       <Field label="Field observation" value={visitNote} onChange={setVisitNote} />
                       <Field label="GPS" value={gps} onChange={setGps} />
                       <Pressable style={styles.secondaryButton} onPress={() => void captureGps()}><Text style={styles.secondaryButtonText}>{copy.captureGps}</Text></Pressable>
-                      <Pressable style={styles.button} onPress={() => void enqueueOfflineCapture({ id: `visit-${Date.now()}`, kind: "field_visit", payload: { note: visitNote, gps }, createdAt: new Date().toISOString() }).then(() => { setVisitNote(""); setQueueCount(listOfflineCaptures().length); setNotice(copy.queued); })}><Text style={styles.buttonText}>Save offline visit</Text></Pressable>
+                      <Pressable style={styles.button} onPress={() => void saveFieldVisit()}><Text style={styles.buttonText}>{copy.saveVisit}</Text></Pressable>
                         </>
                       ) : null}
                       <Pressable style={styles.secondaryButton} onPress={() => void syncQueue()}><Text style={styles.secondaryButtonText}>{copy.sync}</Text></Pressable>
+                      {queueItems.filter((item) => item.status === "conflict").map((item) => (
+                        <View key={item.id}>
+                          <Text style={styles.error}>{item.lastError ?? copy.conflict}</Text>
+                          <Pressable style={styles.secondaryButton} onPress={() => void keepServerConflict(item.id).then(() => { refreshQueue(); setNotice("The server record was kept."); })}>
+                            <Text style={styles.secondaryButtonText}>{copy.keepServer}</Text>
+                          </Pressable>
+                          <Pressable style={styles.button} onPress={() => void applyLocalConflict(item.id).then(() => syncQueue())}>
+                            <Text style={styles.buttonText}>{copy.applyLocal}</Text>
+                          </Pressable>
+                        </View>
+                      ))}
                       <Text style={styles.heading}>{copy.visitHistory}</Text>
                       {fieldVisits.map((visit) => (
                         <Text key={String(visit.id)} style={styles.notice}>{String(visit.kind)} · {String(visit.captured_at)} · {String(visit.note ?? "")}</Text>
@@ -1377,7 +1567,52 @@ export default function App() {
                       {members.map((member) => <Text key={String(member.user_id)} style={styles.notice}>{String(member.role)} · {String(member.status)}</Text>)}
                       <Text style={styles.heading}>{copy.billing}</Text>
                       {entitlements.slice(0, 6).map((item, index) => <Text key={`${item.feature_key}-${index}`} style={styles.notice}>{String(item.plan_id)} · {String(item.feature_key)} · {String(item.status)}</Text>)}
-                      {role === "ORG_ADMIN" ? invoices.map((invoice) => <Text key={String(invoice.id)} style={styles.notice}>{formatTzs(Number(invoice.amount_tzs ?? 0), locale)} · {String(invoice.status)}</Text>) : <Text style={styles.notice}>{copy.billingHidden}</Text>}
+                      {role === "ORG_ADMIN" ? (
+                        <>
+                          {plans.map((plan) => (
+                            <Pressable key={plan.plan_id} style={styles.secondaryButton} onPress={() => setPlanId(plan.plan_id)}>
+                              <Text style={styles.secondaryButtonText}>{planId === plan.plan_id ? "Selected: " : ""}{plan.name}</Text>
+                            </Pressable>
+                          ))}
+                          <Pressable
+                            style={styles.secondaryButton}
+                            onPress={() => void supabase.rpc("select_organisation_plan", { p_organisation_id: organisationId, p_plan_id: planId }).then(({ error: planError }) => {
+                              if (planError) setError(planError.message);
+                              else {
+                                setNotice("Plan selected. No payment was recorded.");
+                                void loadWorkspace();
+                              }
+                            })}
+                          >
+                            <Text style={styles.secondaryButtonText}>{copy.selectPlan}</Text>
+                          </Pressable>
+                          <Pressable
+                            style={styles.secondaryButton}
+                            onPress={() => void supabase.rpc("request_organisation_subscription_invoice", { p_organisation_id: organisationId }).then(({ error: invoiceError }) => {
+                              if (invoiceError) setError(invoiceError.message);
+                              else {
+                                setNotice("Invoice requested. It stays open until a verified payment is recorded.");
+                                void loadWorkspace();
+                              }
+                            })}
+                          >
+                            <Text style={styles.secondaryButtonText}>{copy.requestInvoice}</Text>
+                          </Pressable>
+                          <Pressable
+                            style={styles.secondaryButton}
+                            onPress={() => void supabase.rpc("cancel_organisation_subscription", { p_organisation_id: organisationId }).then(({ error: cancelError }) => {
+                              if (cancelError) setError(cancelError.message);
+                              else {
+                                setNotice("Subscription cancelled. Loan records were not changed.");
+                                void loadWorkspace();
+                              }
+                            })}
+                          >
+                            <Text style={styles.secondaryButtonText}>{copy.cancelSubscription}</Text>
+                          </Pressable>
+                          {invoices.map((invoice) => <Text key={String(invoice.id)} style={styles.notice}>{formatTzs(Number(invoice.amount_tzs ?? 0), locale)} · {String(invoice.status)}</Text>)}
+                        </>
+                      ) : <Text style={styles.notice}>{copy.billingHidden}</Text>}
                     </>
                   ) : null}
                 </>

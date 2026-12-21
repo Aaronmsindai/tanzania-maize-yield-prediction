@@ -1133,6 +1133,12 @@ export default function LoanPortfolioPage() {
                     Disbursement must be completed through an authorised
                     workflow. This portfolio page does not change loan status.
                   </p>
+                  <Link
+                    href="/applications"
+                    className="mt-3 inline-block text-xs font-semibold text-[#106c4b]"
+                  >
+                    Open applications to authorise an approved loan
+                  </Link>
                 </div>
               )}
 

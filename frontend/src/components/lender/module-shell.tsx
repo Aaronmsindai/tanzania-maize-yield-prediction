@@ -17,9 +17,13 @@ export default function ModuleShell({
   const links = [
     ["/workspace", copy.navOverview],
     ["/farmers", copy.navFarmers],
+    ["/farms", copy.navFarms],
     ["/applications", copy.navApplications],
     ["/intelligence", copy.navAssessment],
     ["/loans", copy.navPortfolio],
+    ["/repayments", copy.navRepayments],
+    ["/documents", copy.navDocuments],
+    ["/risk", copy.navRisk],
     ["/stress-test", copy.navStressTest],
     ["/seasonal", copy.navSeasonal],
     ["/integrations", copy.navIntegrations],

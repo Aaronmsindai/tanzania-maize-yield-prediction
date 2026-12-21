@@ -78,6 +78,16 @@ const en = {
   organisationName: "Organisation name",
   country: "Country",
   saveProfile: "Save profile",
+  updateCropCycle: "Update selected crop cycle",
+  keepServer: "Keep the server record",
+  applyLocal: "Apply this device copy",
+  rejectInvitation: "Reject staff invitation",
+  authoriseLoan: "Authorise and create loan",
+  loanStartDate: "Loan start YYYY-MM-DD",
+  saveVisit: "Save field visit",
+  requestInvoice: "Request subscription invoice",
+  selectPlan: "Select plan",
+  cancelSubscription: "Cancel subscription",
 };
 
 const sw: typeof en = {
@@ -158,6 +168,16 @@ const sw: typeof en = {
   organisationName: "Jina la shirika",
   country: "Nchi",
   saveProfile: "Hifadhi wasifu",
+  updateCropCycle: "Sasisha mzunguko wa zao lililochaguliwa",
+  keepServer: "Hifadhi rekodi ya seva",
+  applyLocal: "Tumia nakala ya kifaa hiki",
+  rejectInvitation: "Kataa mwaliko wa mfanyakazi",
+  authoriseLoan: "Idhinisha na unda mkopo",
+  loanStartDate: "Tarehe ya kuanza mkopo YYYY-MM-DD",
+  saveVisit: "Hifadhi ziara ya shambani",
+  requestInvoice: "Omba ankara ya usajili",
+  selectPlan: "Chagua mpango",
+  cancelSubscription: "Ghairi usajili",
 };
 
 export function copyFor(locale: Locale) {

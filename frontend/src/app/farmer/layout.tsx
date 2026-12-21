@@ -2,6 +2,9 @@ import { Suspense, type ReactNode } from "react";
 import { io } from "next/cache";
 import { redirect } from "next/navigation";
 import { loadAccountContext } from "@/lib/auth/account-context";
+import FarmerNav from "@/components/farmer/farmer-nav";
+import { getRequestLocale } from "@/lib/i18n/locale";
+import { hasSupabasePublicConfig } from "@/lib/supabase/config";
 
 export default function FarmerLayout({ children }: { children: ReactNode }) {
   return (
@@ -33,5 +36,12 @@ async function FarmerAuthenticated({ children }: { children: ReactNode }) {
     );
   }
 
-  return children;
+  const locale = await getRequestLocale();
+
+  return (
+    <>
+      {hasSupabasePublicConfig() ? <FarmerNav locale={locale} /> : null}
+      {children}
+    </>
+  );
 }
