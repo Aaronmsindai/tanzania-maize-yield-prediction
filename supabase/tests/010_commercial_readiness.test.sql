@@ -262,12 +262,16 @@ SELECT public.change_organisation_plan(
     'STARTER'
 );
 
+RESET ROLE;
+
 INSERT INTO public.organisation_join_requests (organisation_id, user_id, status)
 VALUES (
     '00000000-0000-0000-0000-00000000c101',
     '00000000-0000-0000-0000-00000000c004',
     'PENDING'
 );
+
+SET LOCAL ROLE authenticated;
 
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000c002', true);
 
@@ -282,6 +286,8 @@ SELECT extensions.throws_ok(
     'Starter staff-seat limits are enforced during membership approval'
 );
 
+RESET ROLE;
+
 SELECT extensions.is(
     (
         SELECT count(*)
@@ -291,6 +297,10 @@ SELECT extensions.is(
     1::bigint,
     'Independent farmer accounts exist separately from staff seats'
 );
+
+SET LOCAL ROLE authenticated;
+
+SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000c002', true);
 
 SELECT extensions.throws_ok(
     $$ SELECT public.update_organisation_farmer(

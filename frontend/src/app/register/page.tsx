@@ -68,6 +68,15 @@ export default function RegisterPage() {
           slug: cleanSlug,
         };
 
+    if (
+      !process.env.NEXT_PUBLIC_SUPABASE_URL ||
+      !(process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
+    ) {
+      setError("Organisation registration is unavailable until the Supabase public configuration is provided.");
+      setLoading(false);
+      return;
+    }
+
     try {
       const supabase = createClient();
 

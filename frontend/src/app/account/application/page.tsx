@@ -76,7 +76,7 @@ async function ApplicationStatusContent() {
         {application.status === "APPROVED" &&
           account.hasActiveOrganisationMembership && (
             <Link
-              href="/"
+              href="/workspace"
               className="rounded-xl bg-[#172B25] px-4 py-3 text-sm font-semibold text-white"
             >
               {copy.openWorkspace}

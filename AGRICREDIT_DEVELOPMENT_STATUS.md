@@ -1,94 +1,53 @@
 # AgriCredit Pro development status
 
-Last updated: 20 December 2026, 15:05 Asia/Shanghai
+Last updated: 21 December 2026, 19:20 Asia/Shanghai
 
-## Constraints observed
+## Branch
 
-- Existing Next.js, Supabase and Expo architecture preserved.
-- Existing uncommitted work preserved.
-- Migrations prepared and left unapplied.
-- Hosted Supabase not contacted.
-- No database reset, commit, push or deploy.
-- A local PostgreSQL process was detected, but it was not modified.
+- Implementation branch: `cursor/agricredit-pro-implementation-23f3`
+- Started from `feature/agricredit-pro-completion` at `4f8ccdb9e7f89ab1c4d247884e15ee352ed925fb`
+- `main` was not modified
+- Hosted production Supabase was not contacted
+- The separate testing project AgriCredit Pro Testing is not connected. No testing URL or publishable key is available in this environment.
 
-## Assessment
+## Implemented
 
-The web platform already contains organisation routing, farmer accounts, linking, billing, portal and intelligence foundations. The unfinished commercial-readiness work was security and financial correctness, plus a mobile app that previously stopped at sign-in.
+- Forward migration `025` keeps `farmer_organisation_links` as the authoritative farmer-lender relationship.
+- Farmers can list, approve, reject, update, and revoke lender invitations after signing in.
+- Organisation subscription rows stay limited to organisation administrators and platform administrators.
+- Migrations `026`–`036` add farmer farms, consent-gated lender reads, farmer loan applications, documents, credit intelligence, offline sync, field officers, staff invitations, notification preferences, and review rules.
+- Migration `037` adds organisation profile updates and unconfigured delivery channels.
+- Migration `038` keeps `payment_webhook_events` and drops the duplicate webhook table.
+- Migration `000` creates the lending tables required before migration `001`, so an empty project can start the chain.
+- The web farmer pages share navigation across profile, farms, applications, documents, links, loans, passport, notifications, activity, and account security.
+- Lender module pages link to authorised farms, repayments, documents, and risk monitoring.
+- The mobile app can authorise an approved loan for an organisation administrator or loan manager, reject a staff invitation, save a field visit online or queue it, and review a crop-cycle conflict.
+- A yield estimate remains an underwriting note. It is not a repayment probability.
 
-## Corrections completed
+## Verification
 
-- Added forward-only migration `20261220000024_commercial_readiness_corrections.sql`.
-- Invitation decisions now reject NULL, empty and invalid values.
-- Expired invitations persist `EXPIRED` and return that result instead of rolling back.
-- Consent scopes are validated before invitation or link state changes.
-- A later narrower approval revokes omitted scopes.
-- Link revocation disables all active consents and writes an audit event.
-- Phone matching still cannot create an active link.
-- Targeted invitations cannot be approved by a different farmer account.
-- Credit Passport aggregation now counts loans by ID and groups by organisation ID.
-- `LOAN_DETAILS` is required before financial loan fields are returned.
-- Application status is returned separately from loan amounts.
-- Subscription payments must exactly match an open invoice.
-- Zero-value Starter invoices are settled without a positive payment.
-- Monthly renewal preserves unused time and a 7-day grace period.
-- Staff-seat limits are enforced during membership approval.
-- Farmer updates are validated and audited.
-- New loan applications require a verified active farmer record.
-- Risk assessments validate score, recommendation, factors, organisation and application ownership.
+- Empty local install through migration `038`: succeeded.
+- SQL tests `001`–`025` on that fresh install: 338 passed.
+- Frontend unit tests: 91 passed. TypeScript, lint, and production build passed.
+- Mobile TypeScript, Expo Doctor, and offline tests: passed.
+- Android `assembleRelease` and `bundleRelease` succeeded. The APK is signed with `CN=Android Debug`. No device test was run.
+- Public landing, login, and registration pages rendered. `/farmer` and `/workspace` redirect to login while public configuration is missing.
+- `POST /api/billing/webhook` returned HTTP 503 `UNCONFIGURED`.
+- Authenticated web, Android device, and iOS workflows were not run.
 
-## Files changed in this pass
+## Still incomplete
 
-- `supabase/migrations/20261220000024_commercial_readiness_corrections.sql`
-- `supabase/tests/007_account_routing_and_platform_admin_isolation.test.sql`
-- `supabase/tests/010_commercial_readiness.test.sql`
-- `supabase/tests/011_farmer_linking_and_passport.test.sql`
-- `frontend/src/lib/farmers/consent.ts`
-- `frontend/src/lib/farmers/consent.test.ts`
-- `frontend/src/lib/farmers/actions.ts`
-- `frontend/src/lib/billing/payments.ts`
-- `frontend/src/lib/billing/payments.test.ts`
-- `frontend/src/lib/i18n/messages.ts`
-- `frontend/src/lib/mobile/permissions.test.ts`
-- `frontend/src/app/farmer/links/page.tsx`
-- `frontend/src/app/farmer/loans/page.tsx`
-- `frontend/src/app/farmer/passport/page.tsx`
-- `frontend/src/app/(protected)/billing/page.tsx`
-- `frontend/src/app/(protected)/intelligence/page.tsx`
-- `frontend/src/app/(protected)/applications/page.tsx`
-- `frontend/src/app/(platform)/platform/billing/page.tsx`
-- `mobile/App.tsx`
-- `mobile/app.json`
-- `mobile/eas.json`
-- `mobile/package.json`
-- `mobile/package-lock.json`
-- `mobile/src/lib/permissions.ts`
-- `mobile/src/lib/offline-queue.ts`
-- `AGRICREDIT_RELEASE.md`
-- `AGRICREDIT_DEVELOPMENT_STATUS.md`
+- Live registration, consent, loan, document, and billing workflows need the testing Supabase project URL and a publishable or anon key.
+- Payment provider verification is not connected.
+- Hosted migrations `025`–`038` were not applied.
+- Android device testing, iOS builds, store signing, and remote push remain outstanding.
+- Email delivery for staff invitations is not configured.
+- Weather, climate, and external agricultural feeds remain unconfigured.
 
-## Test results
+## Required before production
 
-- Frontend unit tests: 52 passed, 0 failed.
-- Frontend TypeScript check: passed.
-- Frontend lint: passed.
-- Frontend production build: passed.
-- Mobile TypeScript check: passed.
-- SQL tests `001`–`011`: written, NOT RUN.
-- Live browser and device verification: NOT RUN.
-
-SQL tests were not run because migrations `014`–`024` remain unapplied and applying them was not authorised. A local PostgreSQL listener was present, but it was not used.
-
-## Remaining risks and blockers
-
-- Explicit approval is required before applying migrations `014`–`024`.
-- Source-code readiness is not the same as database or live-environment verification.
-- Mobile field visits can capture GPS and queue offline notes, but production device testing, durable multi-device sync and store builds still require owner credentials and approval.
-- Google Play and App Store submission have not been started.
-- The project is not production-ready until migrations are applied and SQL, browser and device tests are executed.
-
-## Local verification after migration approval
-
-1. Apply migrations `014` through `024` only after explicit approval.
-2. Run SQL tests `001` through `011`.
-3. In `frontend/`, run `npm test`, `npx tsc --noEmit`, `npm run lint` and `npm run build`.
-4. In `mobile/`, run `npx tsc --noEmit` and test on Android and iOS devices.
+1. Provide the AgriCredit Pro Testing URL and publishable or anon key. Do not put a service-role key in the web or mobile app.
+2. Approve `docs/AGRICREDIT_MIGRATION_PLAN.md` before applying the chain from `000` through `038` to that testing project only.
+3. Complete `docs/AGRICREDIT_UAT_CHECKLIST.md` on web, Android, and iOS.
+4. Configure a payment provider only after a provider is chosen.
+5. Approve any production deploy or store submission separately.

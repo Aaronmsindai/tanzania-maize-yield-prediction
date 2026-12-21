@@ -91,16 +91,16 @@ VALUES
 -- ============================================================
 
 INSERT INTO public.farmers (
-    id, farmer_code, full_name, region, organisation_id
+    id, farmer_code, full_name, region, organisation_id, status
 )
 VALUES
 (
     900301, 'FIN-TEST-A', 'Financial Test Farmer A',
-    'Mbeya', '00000000-0000-0000-0000-00000000e401'
+    'Mbeya', '00000000-0000-0000-0000-00000000e401', 'Active'
 ),
 (
     900302, 'FIN-TEST-B', 'Financial Test Farmer B',
-    'Geita', '00000000-0000-0000-0000-00000000e402'
+    'Geita', '00000000-0000-0000-0000-00000000e402', 'Active'
 );
 
 INSERT INTO public.loan_applications (

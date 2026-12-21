@@ -1,11 +1,11 @@
-
 import type { Metadata } from "next";
 import "./globals.css";
+import HtmlLang from "@/components/i18n/html-lang";
 
 export const metadata: Metadata = {
   title: "AgriCredit Pro | Agricultural Finance",
   description:
-    "Intelligent agricultural credit assessment and portfolio management platform.",
+    "Agricultural lending for Tanzania. Farmer consent, farm assessment, loan management, and organisation subscriptions.",
 };
 
 export default function RootLayout({
@@ -15,7 +15,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className="antialiased">{children}</body>
+      <body className="antialiased">
+        <HtmlLang />
+        {children}
+      </body>
     </html>
   );
 }

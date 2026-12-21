@@ -38,7 +38,7 @@ describe("resolveAccountDestination", () => {
         isAuthenticated: true,
         hasActiveOrganisationMembership: true,
       }),
-    ).toBe("/");
+    ).toBe("/workspace");
   });
 
   it("sends lender staff with membership to the organisation workspace", () => {
@@ -49,7 +49,7 @@ describe("resolveAccountDestination", () => {
         hasActiveOrganisationMembership: true,
         organisationApplicationStatus: "APPROVED",
       }),
-    ).toBe("/");
+    ).toBe("/workspace");
   });
 
   it("sends future farmer accounts to the farmer portal placeholder", () => {
@@ -109,7 +109,7 @@ describe("resolveAccountDestination", () => {
         hasActiveOrganisationMembership: true,
         hasFarmerAccount: true,
       }),
-    ).toBe("/");
+    ).toBe("/workspace");
   });
 });
 

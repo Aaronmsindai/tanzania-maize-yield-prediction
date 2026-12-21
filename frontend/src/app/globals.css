@@ -2,8 +2,8 @@
 
 :root {
   color-scheme: light;
-  background: #f6f8f7;
-  color: #172b25;
+  background: #f7f4ec;
+  color: #14352b;
   font-family: Arial, Helvetica, sans-serif;
 }
 
@@ -19,7 +19,7 @@ html {
 body {
   min-height: 100vh;
   margin: 0;
-  background: #f6f8f7;
+  background: #f7f4ec;
   font-family: Arial, Helvetica, sans-serif;
   -webkit-font-smoothing: antialiased;
 }

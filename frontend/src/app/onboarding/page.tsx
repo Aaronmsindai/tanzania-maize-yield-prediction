@@ -58,6 +58,12 @@ async function OnboardingContent() {
         >
           Register as a farmer
         </Link>
+        <Link
+          href="/account/staff-invitation"
+          className="rounded-xl border border-[#DCE5DF] px-4 py-3 text-center text-sm font-semibold text-[#34483F]"
+        >
+          Review a staff invitation
+        </Link>
       </div>
     </AccountShell>
   );

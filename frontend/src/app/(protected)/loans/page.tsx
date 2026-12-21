@@ -22,6 +22,7 @@ import {
 import LogoutButton from "@/components/auth/logout-button";
 import { createClient } from "@/lib/supabase/client";
 import { useOrganisation } from "@/components/organisations/organisation-provider";
+import AlignmentBanner from "@/components/seasonal/alignment-banner";
 
 type LoanStatus =
   | "Active"
@@ -468,7 +469,7 @@ export default function LoanPortfolioPage() {
       <header className="sticky top-0 z-20 flex h-[82px] items-center justify-between border-b border-[#e5ece8] bg-white px-5 md:px-9">
         <div className="flex items-center gap-4">
           <Link
-            href="/"
+            href="/workspace"
             aria-label="Back to dashboard"
             className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#e6ece8] text-[#61756a] hover:bg-[#f1f7f3]"
           >
@@ -495,6 +496,7 @@ export default function LoanPortfolioPage() {
       </header>
 
       <div className="mx-auto max-w-[1500px] p-5 md:p-9">
+        <AlignmentBanner context="loan" />
         <div className="mb-8 flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
           <div>
             <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.17em] text-[#84998d]">
@@ -1131,6 +1133,12 @@ export default function LoanPortfolioPage() {
                     Disbursement must be completed through an authorised
                     workflow. This portfolio page does not change loan status.
                   </p>
+                  <Link
+                    href="/applications"
+                    className="mt-3 inline-block text-xs font-semibold text-[#106c4b]"
+                  >
+                    Open applications to authorise an approved loan
+                  </Link>
                 </div>
               )}
 

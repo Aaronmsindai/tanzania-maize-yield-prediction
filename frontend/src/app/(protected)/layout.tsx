@@ -2,6 +2,9 @@ import { Suspense, type ReactNode } from "react";
 import { io } from "next/cache";
 import { verifySession } from "@/lib/auth/dal";
 import OrganisationProvider from "@/components/organisations/organisation-provider";
+import SubscriptionGate from "@/components/billing/subscription-gate";
+import { createClient } from "@/lib/supabase/server";
+import { hasSupabasePublicConfig } from "@/lib/supabase/config";
 
 export default function ProtectedLayout({
   children,
@@ -30,7 +33,16 @@ async function AuthenticatedContent({
 }) {
   await io();
 
+  if (!hasSupabasePublicConfig()) {
+    return children;
+  }
+
   const session = await verifySession();
+  const supabase = await createClient();
+  const { data: entitlements } = await supabase.rpc("get_my_organisation_entitlements", {
+    p_organisation_id: session.organisationId,
+  });
+  const status = Array.isArray(entitlements) ? entitlements[0]?.status ?? null : null;
 
   return (
     <OrganisationProvider
@@ -39,7 +51,7 @@ async function AuthenticatedContent({
       organisationName={session.organisationName}
       role={session.role}
     >
-      {children}
+      <SubscriptionGate status={status}>{children}</SubscriptionGate>
     </OrganisationProvider>
   );
 }

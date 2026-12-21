@@ -1,19 +1,53 @@
 # AgriCredit Pro release preparation
 
-This document prepares web, Android and iOS release work. It does not authorise deployment, store submission, or database migration.
+This document prepares web, Android, and iOS release work. It does not authorise deployment, store submission, or hosted database migration.
 
 ## Current readiness
 
-- Source implementation is in progress toward a first commercial release.
-- Migrations `014`–`024` are prepared and unapplied.
-- Hosted Supabase has not been contacted.
-- Production readiness requires migration approval, database test execution, and live verification.
+- Implementation branch: `cursor/agricredit-pro-implementation-23f3`.
+- An empty local database can be initialised with the auth stub and migrations from `000` through `038`.
+- SQL tests `001`–`025` are the local database checks.
+- Hosted production Supabase has not been contacted.
+- The separate testing project AgriCredit Pro Testing is not connected in this environment. Authenticated workflows cannot be verified until its public URL and publishable or anon key are provided through a secure environment, not chat.
+- The web development server can render public pages without Supabase configuration. Sign-in and protected workflows cannot run until those public keys are provided.
+- No production deploy, payment activation, or store submission has been made.
+
+## Environment variables
+
+Web:
+
+- `NEXT_PUBLIC_SUPABASE_URL`
+- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` or `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- Optional: `NEXT_PUBLIC_DEFAULT_LOCALE` (`en` or `sw`)
+
+Mobile:
+
+- `EXPO_PUBLIC_SUPABASE_URL`
+- `EXPO_PUBLIC_SUPABASE_ANON_KEY`
+
+Keep service-role keys, database passwords, and webhook secrets off the web and mobile clients. Testing and production projects must use different values.
+
+## Database migrations
+
+Apply forward migrations only to the testing project after the testing project is confirmed. Do not apply them to the original hosted project.
+
+Local order:
+
+1. `supabase/bootstrap/local_auth_stub.sql`
+2. `supabase/bootstrap/base_lending_schema.sql`
+3. Every file in `supabase/migrations/` in filename order, starting with `20261217000000_base_lending_tables.sql` and ending with `20261220000038_webhook_event_consolidation.sql`
+
+Migration `037` adds organisation profile updates and unconfigured delivery channels. Migration `038` keeps one webhook event log and drops the duplicate table added by `037`.
+
+Hosted apply of `025`–`038` requires approval of `docs/AGRICREDIT_MIGRATION_PLAN.md`.
+
+Android release signing reads `AGRICREDIT_RELEASE_STORE_FILE`, `AGRICREDIT_RELEASE_STORE_PASSWORD`, `AGRICREDIT_RELEASE_KEY_ALIAS`, and `AGRICREDIT_RELEASE_KEY_PASSWORD`. Those values are not stored in the repository. Without them, a local release build stays on the debug certificate.
 
 ## Web deployment configuration
 
-1. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in the hosting environment.
-2. Keep service-role keys off the web client.
-3. Build with `npm run build` in `frontend/` after environment variables are available.
+1. Set the web public Supabase variables for the intended environment.
+2. Build with `npm run build` in `frontend/`.
+3. Confirm authentication redirect URLs on the matching Supabase project.
 4. Do not deploy until the owner approves.
 
 ## Mobile build configuration
@@ -21,29 +55,25 @@ This document prepares web, Android and iOS release work. It does not authorise 
 - Shared Expo codebase: `mobile/`
 - Android package: `com.agricreditpro.mobile`
 - iOS bundle identifier: `com.agricreditpro.mobile`
-- EAS profiles: `mobile/eas.json`
-- Environment template: `mobile/.env.example`
+- The mobile app uses the same Supabase backend as the web app.
+- Offline captures are stored per signed-in user and remain on the device until the server accepts them.
+- A locally built Android APK signed with the Android debug certificate is not a production-signed release.
 
-Production Android and iOS builds require Expo/EAS credentials and owner approval. No store submission has been made.
+Production Android signing, Google Play upload, iOS archives, and TestFlight require owner credentials and explicit approval. This Linux environment cannot produce an iOS build.
 
-## Google Play listing draft
+## Payment configuration
 
-- Title: AgriCredit Pro
-- Short description: Agricultural lending, farmer consent and repayment tracking.
-- Full description: AgriCredit Pro helps lenders manage farmer records, loan applications, repayments and subscriptions, and lets farmers control lender access through explicit consent.
-- Category: Finance
-- Contact and privacy policy URLs must be supplied by the owner before submission.
+- Provider mode remains `UNCONFIGURED` until a provider is selected.
+- `POST /api/billing/webhook` returns HTTP 503 and does not mark any payment successful.
+- Do not invent provider credentials.
+- Subscription payments stay separate from loan disbursements and loan repayments.
+- Do not activate live payments without approval.
 
-## Apple App Store listing draft
+## Remaining release steps
 
-- Name: AgriCredit Pro
-- Subtitle: Farm credit and consent
-- Description: Manage agricultural lending workflows and farmer-authorised credit information.
-- Privacy nutrition labels must be completed by the owner before submission.
-
-## Approvals still required
-
-- Apply migrations `014`–`024` to a chosen database.
-- Run SQL tests `001`–`011`.
-- Provide production hosting, EAS, Play Console and App Store Connect access.
-- Approve any deploy or store submission.
+1. Provide the testing Supabase URL and publishable or anon key through the secure environment.
+2. Apply the approved chain, starting with `20261217000000_base_lending_tables.sql` and continuing through `038`, to that testing project only after the migration plan is approved.
+3. Verify farmer registration, invitation consent, farm updates, loan review, disbursement, and repayment against the testing project.
+4. Test the Expo app on an Android device or emulator, then confirm iOS on macOS with Xcode.
+5. Configure billing only after a real provider and webhook secret exist.
+6. Obtain explicit approval before production migration, deploy, live payments, or store publication.

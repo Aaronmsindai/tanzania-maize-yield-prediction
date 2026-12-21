@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   Building2,
   Users,
@@ -19,6 +19,7 @@ type Role =
   | "ORG_ADMIN"
   | "CREDIT_OFFICER"
   | "LOAN_MANAGER"
+  | "FIELD_OFFICER"
   | "AUDITOR";
 
 type Profile = {
@@ -52,6 +53,7 @@ const roleLabels: Record<Role, string> = {
   ORG_ADMIN: "Organisation Admin",
   CREDIT_OFFICER: "Credit Officer",
   LOAN_MANAGER: "Loan Manager",
+  FIELD_OFFICER: "Field Officer",
   AUDITOR: "Auditor",
 };
 
@@ -88,6 +90,14 @@ export default function OrganisationPage() {
   const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<Role>("CREDIT_OFFICER");
+  const [invitations, setInvitations] = useState<
+    Array<{ invitation_id: string; invited_email: string; role: string; status: string; expires_at: string }>
+  >([]);
+  const [profileName, setProfileName] = useState("");
+  const [profileCountry, setProfileCountry] = useState("");
+  const [profileSlug, setProfileSlug] = useState("");
 
   const isAdmin = role === "ORG_ADMIN";
 
@@ -111,6 +121,20 @@ export default function OrganisationPage() {
       if (!role) {
         throw new Error("Your organisation role could not be verified.");
       }
+
+      const { data: organisationRow, error: organisationError } = await supabase
+        .from("organisations")
+        .select("name, slug, country")
+        .eq("id", organisationId)
+        .maybeSingle();
+
+      if (organisationError) {
+        throw organisationError;
+      }
+
+      setProfileName(organisationRow?.name ?? organisationName ?? "");
+      setProfileSlug(organisationRow?.slug ?? "");
+      setProfileCountry(organisationRow?.country ?? "");
 
       const { data: memberRows, error: membersError } = await supabase
         .from("organisation_members")
@@ -168,6 +192,19 @@ export default function OrganisationPage() {
         profiles.map((profile) => [profile.id, profile]),
       );
 
+      if (role === "ORG_ADMIN") {
+        const { data: invitationRows, error: invitationError } = await supabase.rpc(
+          "list_organisation_staff_invitations",
+          { p_organisation_id: organisationId },
+        );
+        if (invitationError) {
+          throw invitationError;
+        }
+        setInvitations(Array.isArray(invitationRows) ? invitationRows : []);
+      } else {
+        setInvitations([]);
+      }
+
       setMembers(
         (memberRows ?? []).map((row) => {
           const profile = profileById.get(row.user_id);
@@ -200,13 +237,59 @@ export default function OrganisationPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [supabase, organisationId, role]);
+  }, [supabase, organisationId, organisationName, role]);
 
   useEffect(() => {
     queueMicrotask(() => {
       void loadData();
     });
   }, [loadData]);
+
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+
+    if (!organisationId) {
+      setError("No active organisation is selected.");
+      return;
+    }
+
+    const { error: profileError } = await supabase.rpc("update_organisation_profile", {
+      p_organisation_id: organisationId,
+      p_name: profileName,
+      p_country: profileCountry,
+    });
+
+    if (profileError) {
+      setError(profileError.message || "Unable to update the organisation profile.");
+      return;
+    }
+
+    setNotice("The organisation profile was updated.");
+    await loadData(true);
+  }
+
+  async function changeMemberRole(memberId: string, nextRole: Role) {
+    setError("");
+    setNotice("");
+
+    const { error: roleError } = await supabase.rpc(
+      "change_organisation_member_role",
+      {
+        p_member_id: memberId,
+        p_role: nextRole,
+      },
+    );
+
+    if (roleError) {
+      setError(roleError.message || "Unable to change this staff role.");
+      return;
+    }
+
+    setNotice("The staff role was updated.");
+    await loadData(true);
+  }
 
   async function reviewRequest(
     requestId: string,
@@ -316,6 +399,124 @@ export default function OrganisationPage() {
           <p>{error}</p>
         </div>
       )}
+
+      <section className="rounded-2xl border border-[#E3EAE5] bg-white p-5 shadow-sm">
+        <h2 className="font-semibold text-[#172B25]">Organisation profile</h2>
+        <p className="mt-1 text-sm text-[#718078]">
+          The organisation slug stays unchanged. Only an administrator can update the name and country.
+        </p>
+        <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-3">
+          <div>
+            <dt className="text-[#718078]">Name</dt>
+            <dd className="font-semibold text-[#172B25]">{profileName || organisationName}</dd>
+          </div>
+          <div>
+            <dt className="text-[#718078]">Slug</dt>
+            <dd className="font-semibold text-[#172B25]">{profileSlug || "—"}</dd>
+          </div>
+          <div>
+            <dt className="text-[#718078]">Country</dt>
+            <dd className="font-semibold text-[#172B25]">{profileCountry || "—"}</dd>
+          </div>
+        </dl>
+        {isAdmin ? (
+          <form className="mt-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]" onSubmit={(event) => void saveProfile(event)}>
+            <input
+              value={profileName}
+              onChange={(event) => setProfileName(event.target.value)}
+              required
+              minLength={2}
+              maxLength={120}
+              aria-label="Organisation name"
+              className="rounded-xl border border-[#DCE5DF] px-3 py-2 text-sm"
+            />
+            <input
+              value={profileCountry}
+              onChange={(event) => setProfileCountry(event.target.value)}
+              required
+              minLength={2}
+              maxLength={80}
+              aria-label="Country"
+              className="rounded-xl border border-[#DCE5DF] px-3 py-2 text-sm"
+            />
+            <button className="rounded-xl bg-[#172B25] px-4 py-2 text-sm font-semibold text-white">
+              Save profile
+            </button>
+          </form>
+        ) : null}
+      </section>
+
+      {isAdmin ? (
+        <section className="rounded-2xl border border-[#E3EAE5] bg-white p-5 shadow-sm">
+          <h2 className="font-semibold text-[#172B25]">Invite organisation staff</h2>
+          <p className="mt-1 text-sm text-[#718078]">
+            The invited person must sign in with this email and accept the invitation. A farmer account cannot join as staff.
+          </p>
+          <form
+            className="mt-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_12rem_auto]"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void (async () => {
+                if (!organisationId) return;
+                setError("");
+                setNotice("");
+                const { data, error: inviteError } = await supabase.rpc(
+                  "create_organisation_staff_invitation",
+                  {
+                    p_organisation_id: organisationId,
+                    p_invited_email: inviteEmail,
+                    p_role: inviteRole,
+                    p_expires_in_hours: 72,
+                  },
+                );
+                if (inviteError) {
+                  setError(inviteError.message || "Unable to create a staff invitation.");
+                  return;
+                }
+                const token = Array.isArray(data) ? data[0]?.invitation_token : null;
+                setInviteEmail("");
+                setNotice(
+                  token
+                    ? `Invitation created. Ask the invitee to sign in and open Staff invitations. If email delivery is unavailable, share this one-time token through a secure channel: ${token}`
+                    : "Invitation created. The invitee must sign in and accept it.",
+                );
+                await loadData(true);
+              })();
+            }}
+          >
+            <input
+              type="email"
+              required
+              value={inviteEmail}
+              onChange={(event) => setInviteEmail(event.target.value)}
+              placeholder="staff@organisation.example"
+              className="rounded-xl border border-[#DCE5DF] px-3 py-2 text-sm"
+            />
+            <select
+              value={inviteRole}
+              onChange={(event) => setInviteRole(event.target.value as Role)}
+              className="rounded-xl border border-[#DCE5DF] px-3 py-2 text-sm"
+            >
+              <option value="CREDIT_OFFICER">Credit Officer</option>
+              <option value="LOAN_MANAGER">Loan Manager</option>
+              <option value="FIELD_OFFICER">Field Officer</option>
+              <option value="AUDITOR">Auditor</option>
+              <option value="ORG_ADMIN">Organisation Admin</option>
+            </select>
+            <button className="rounded-xl bg-[#172B25] px-4 py-2 text-sm font-semibold text-white">
+              Send invitation
+            </button>
+          </form>
+          <ul className="mt-4 space-y-2 text-sm">
+            {invitations.map((invitation) => (
+              <li key={invitation.invitation_id}>
+                {invitation.invited_email} · {invitation.role} · {invitation.status}
+              </li>
+            ))}
+            {invitations.length === 0 ? <li className="text-[#718078]">No staff invitations yet.</li> : null}
+          </ul>
+        </section>
+      ) : null}
 
       {notice && (
         <div
@@ -446,6 +647,7 @@ export default function OrganisationPage() {
                     >
                       <option value="CREDIT_OFFICER">Credit Officer</option>
                       <option value="LOAN_MANAGER">Loan Manager</option>
+                      <option value="FIELD_OFFICER">Field Officer</option>
                       <option value="AUDITOR">Auditor</option>
                     </select>
 
@@ -542,9 +744,26 @@ export default function OrganisationPage() {
                     <span className="text-xs text-[#87938C] md:hidden">
                       Role:{" "}
                     </span>
-                    <span className="text-sm text-[#52645A]">
-                      {roleLabels[member.role]}
-                    </span>
+                    {isAdmin && member.status === "ACTIVE" ? (
+                      <select
+                        aria-label={`Role for ${member.full_name || member.email || "member"}`}
+                        value={member.role}
+                        onChange={(event) =>
+                          void changeMemberRole(member.id, event.target.value as Role)
+                        }
+                        className="rounded-xl border border-[#DCE5DF] px-3 py-2 text-sm"
+                      >
+                        <option value="ORG_ADMIN">Organisation Admin</option>
+                        <option value="CREDIT_OFFICER">Credit Officer</option>
+                        <option value="LOAN_MANAGER">Loan Manager</option>
+                        <option value="FIELD_OFFICER">Field Officer</option>
+                        <option value="AUDITOR">Auditor</option>
+                      </select>
+                    ) : (
+                      <span className="text-sm text-[#52645A]">
+                        {roleLabels[member.role]}
+                      </span>
+                    )}
                   </div>
 
                   <div>

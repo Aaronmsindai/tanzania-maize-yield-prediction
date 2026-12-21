@@ -242,6 +242,15 @@ FROM public.create_farmer_link_invitation(
     72
 );
 
+RESET ROLE;
+
+UPDATE public.farmer_link_invitations
+SET farmer_account_id = '00000000-0000-0000-0000-00000000d201'
+WHERE organisation_id = '00000000-0000-0000-0000-00000000d101'
+  AND status = 'PENDING';
+
+SET LOCAL ROLE authenticated;
+
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000d002', true);
 
 SELECT public.respond_to_farmer_link_invitation(
@@ -280,6 +289,18 @@ FROM public.create_farmer_link_invitation(
     NULL,
     72
 );
+
+RESET ROLE;
+
+UPDATE public.farmer_link_invitations
+SET farmer_account_id = '00000000-0000-0000-0000-00000000d201'
+WHERE status = 'PENDING'
+  AND organisation_farmer_id IN (
+      SELECT id FROM public.farmers
+      WHERE farmer_code IN ('LINK-FARMER-001', 'LINK-FARMER-002')
+  );
+
+SET LOCAL ROLE authenticated;
 
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000d002', true);
 
@@ -404,9 +425,10 @@ SELECT extensions.is(
     (
         SELECT status
         FROM public.farmer_link_invitations
-        WHERE organisation_farmer_id = (SELECT id FROM public.farmers WHERE farmer_code = 'LINK-FARMER-002')
-        ORDER BY created_at DESC
-        LIMIT 1
+        WHERE token_hash = encode(
+            digest((SELECT token FROM ready_tokens WHERE label = 'expired'), 'sha256'),
+            'hex'
+        )
     ),
     'EXPIRED',
     'Expired invitation status persists'

@@ -12,7 +12,30 @@ export async function proxy(request: NextRequest) {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
   if (!supabaseUrl || !supabaseKey) {
-    throw new Error("Missing Supabase environment variables.");
+    const publicPath =
+      request.nextUrl.pathname === "/" ||
+      request.nextUrl.pathname.startsWith("/login") ||
+      request.nextUrl.pathname.startsWith("/register") ||
+      request.nextUrl.pathname.startsWith("/reset-password") ||
+      request.nextUrl.pathname.startsWith("/auth/") ||
+      request.nextUrl.pathname.startsWith("/api/billing/webhook") ||
+      request.nextUrl.pathname.startsWith("/api/imports/parse") ||
+      request.nextUrl.pathname.startsWith("/stress-test") ||
+      request.nextUrl.pathname.startsWith("/seasonal") ||
+      request.nextUrl.pathname.startsWith("/integrations") ||
+      request.nextUrl.pathname.startsWith("/monitoring") ||
+      request.nextUrl.pathname.startsWith("/terms") ||
+      request.nextUrl.pathname.startsWith("/privacy") ||
+      request.nextUrl.pathname.startsWith("/verify-email");
+
+    if (publicPath) {
+      return NextResponse.next();
+    }
+
+    const loginUrl = request.nextUrl.clone();
+    loginUrl.pathname = "/login";
+    loginUrl.searchParams.set("setup", "required");
+    return NextResponse.redirect(loginUrl);
   }
 
   const supabase = createServerClient(
