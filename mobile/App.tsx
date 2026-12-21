@@ -1370,7 +1370,9 @@ export default function App() {
                           ) : null}
                         </View>
                       ))}
-                      <Text style={styles.notice}>{copy.offline}: {queueCount}. {copy.restartSafe}</Text>
+                      <Text style={styles.notice}>
+                        {copy.offline}: {queueItems.filter((item) => item.status === "queued").length} pending, {queueItems.filter((item) => item.status === "failed").length} failed, {queueItems.filter((item) => item.status === "conflict").length} conflict. {copy.restartSafe}
+                      </Text>
                       <Pressable style={styles.button} onPress={() => void syncQueue()}><Text style={styles.buttonText}>{copy.sync}</Text></Pressable>
                       <Pressable style={styles.secondaryButton} onPress={() => void retryFailedCaptures().then(() => syncQueue())}><Text style={styles.secondaryButtonText}>Retry failed sync</Text></Pressable>
                       {queueItems.filter((item) => item.status === "conflict").map((item) => (
