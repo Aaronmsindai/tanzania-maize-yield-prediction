@@ -10,7 +10,7 @@ This directory holds local bootstrap files, forward migrations, and pgTAP tests.
 4. `bootstrap/base_lending_schema.sql` remains available for older local installs. A new empty install does not need it if the migration folder is applied in full.
 5. Run every file in `tests/` with `pg_prove`.
 
-The current migration set starts at `20261217000000_base_lending_tables.sql` and ends at `20261220000038_webhook_event_consolidation.sql`. The current SQL tests end at `025_empty_project_base_tables.test.sql`.
+The current migration set starts at `20261217000000_base_lending_tables.sql` and ends at `20261221000039_farmer_application_terms_and_drafts.sql`. The current SQL tests end at `026_farmer_application_terms_and_drafts.test.sql`.
 
 `scripts/local_fresh_install.sh` recreates a local database from the auth stub and the migration folder. It refuses a hosted connection string.
 
@@ -18,7 +18,7 @@ The current migration set starts at `20261217000000_base_lending_tables.sql` and
 
 Migrations `001`–`024` cannot initialise an empty public schema by themselves. Migration `001` alters `public.farmers`, `public.loan_applications`, `public.loans`, `public.repayment_schedule`, `public.loan_payments`, and `public.application_decision_history`. Those tables must exist first.
 
-On an empty AgriCredit Pro Testing project, the approved apply order starts with `20261217000000_base_lending_tables.sql`, then `001` through `038`. Confirm the empty state first with `verify/hosted_testing_empty_project.sql`. After an approved apply, run `verify/hosted_testing_after_038.sql`.
+On an empty AgriCredit Pro Testing project, the approved apply order starts with `20261217000000_base_lending_tables.sql`, then `001` through `039`. Confirm the empty state first with `verify/hosted_testing_empty_project.sql`. After an approved apply, run `verify/hosted_testing_after_039.sql`.
 
 Supabase CLI migration tracking uses the timestamped files in `supabase/migrations/`. The older `migrations/` folder at the repository root is historical and is not the CLI migration directory.
 

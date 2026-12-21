@@ -282,12 +282,28 @@ export default function App() {
           .limit(1),
         supabase.from("farmer_accounts").select("id, full_name, phone, preferred_language").maybeSingle(),
       ]);
+      let farmerAccount = farmerResult.data;
+      const pendingRegistration = session.user.user_metadata?.agricredit_farmer_registration as
+        | { full_name?: string; phone?: string; preferred_language?: string }
+        | undefined;
+      if (!farmerAccount && pendingRegistration?.full_name) {
+        const created = await supabase.rpc("register_farmer_account", {
+          p_full_name: pendingRegistration.full_name,
+          p_phone: pendingRegistration.phone || null,
+          p_preferred_language: pendingRegistration.preferred_language === "sw" ? "sw" : "en",
+        });
+        if (!created.error) {
+          const refreshed = await supabase.from("farmer_accounts").select("id, full_name, phone, preferred_language").maybeSingle();
+          farmerAccount = refreshed.data;
+          await supabase.auth.updateUser({ data: { agricredit_farmer_registration: null } });
+        }
+      }
       const membership = membershipResult.data?.[0] ?? null;
       const destination = resolveMobileAccountDestination({
         isAuthenticated: true,
         isPlatformAdmin: Boolean(isPlatformAdmin),
         hasActiveOrganisationMembership: Boolean(membership),
-        hasFarmerAccount: Boolean(farmerResult.data),
+        hasFarmerAccount: Boolean(farmerAccount),
       });
       setRole(membership?.role ?? null);
       setOrganisationId(membership?.organisation_id ?? null);
@@ -296,11 +312,11 @@ export default function App() {
         const invitationRows = await supabase.rpc("list_my_staff_invitations");
         setStaffInvitations(Array.isArray(invitationRows.data) ? invitationRows.data : []);
       }
-      if (farmerResult.data?.preferred_language === "sw" || farmerResult.data?.preferred_language === "en") {
-        setLocale(farmerResult.data.preferred_language);
+      if (farmerAccount?.preferred_language === "sw" || farmerAccount?.preferred_language === "en") {
+        setLocale(farmerAccount.preferred_language);
       }
-      if (farmerResult.data?.full_name) setFullName(farmerResult.data.full_name);
-      if (farmerResult.data?.phone) setPhone(farmerResult.data.phone);
+      if (farmerAccount?.full_name) setFullName(farmerAccount.full_name);
+      if (farmerAccount?.phone) setPhone(farmerAccount.phone);
 
       if (destination === "farmer") {
         const [farmRows, cropRows, applicationRows, loanRows, repaymentRows, invitationRows, linkRows, noteRows, farmerLinkRows, preferenceRows] = await Promise.all([
@@ -439,7 +455,17 @@ export default function App() {
     const { data, error: signUpError } = await supabase.auth.signUp({
       email: email.trim().toLowerCase(),
       password,
-      options: { data: { full_name: fullName.trim() } },
+      options: {
+        data: {
+          full_name: fullName.trim(),
+          agricredit_farmer_registration: {
+            full_name: fullName.trim(),
+            phone: phone.trim(),
+            preferred_language: locale,
+          },
+        },
+        emailRedirectTo: "agricreditpro://",
+      },
     });
     if (signUpError) {
       setLoading(false);
@@ -699,6 +725,32 @@ export default function App() {
         if (farmError) throw new Error(farmError.message);
         return "accepted";
       }
+      if (item.kind === "loan_application") {
+        const { error: applicationError } = await supabase.rpc("submit_own_loan_application_once", {
+          p_client_id: item.id,
+          p_organisation_id: item.payload.organisationId,
+          p_loan_amount: Number(item.payload.amount),
+          p_term_months: Number(item.payload.term),
+          p_interest_rate: Number(item.payload.rate),
+          p_expected_revenue: Number(item.payload.revenue),
+          p_total_expenses: Number(item.payload.expenses),
+          p_loan_purpose: item.payload.purpose,
+          p_season: item.payload.season,
+          p_notes: item.payload.notes,
+          p_farm_id: item.payload.farmId || null,
+          p_crop_id: item.payload.cropId || null,
+          p_seeds_cost: item.payload.seeds ? Number(item.payload.seeds) : null,
+          p_fertilizer_cost: item.payload.fertilizer ? Number(item.payload.fertilizer) : null,
+          p_pesticide_cost: item.payload.pesticide ? Number(item.payload.pesticide) : null,
+          p_labour_cost: item.payload.labour ? Number(item.payload.labour) : null,
+          p_machinery_cost: item.payload.machinery ? Number(item.payload.machinery) : null,
+          p_irrigation_cost: item.payload.irrigation ? Number(item.payload.irrigation) : null,
+          p_transport_cost: item.payload.transport ? Number(item.payload.transport) : null,
+          p_other_cost: item.payload.other ? Number(item.payload.other) : null,
+        });
+        if (applicationError) throw new Error(applicationError.message);
+        return "accepted";
+      }
       if (item.kind === "farmer_registration") {
         if (!organisationId) throw new Error("An organisation membership is required to register a farmer.");
         const { error: registerError } = await supabase.rpc("register_organisation_farmer_capture", {
@@ -885,12 +937,61 @@ export default function App() {
     else setNotice("Invitation created. The farmer must sign in and approve it before any link exists.");
   }
 
+  function applicationDraftPayload() {
+    return {
+      organisationId: selectedLender,
+      amount: applicationAmount,
+      term: applicationTerm,
+      rate: applicationRate,
+      purpose: applicationPurpose.trim(),
+      revenue: applicationRevenue,
+      expenses: applicationExpenses,
+      season,
+      notes: "Submitted from the mobile farmer portal",
+      farmId: selectedFarmId,
+      cropId: selectedCropId,
+      seeds: costSeeds,
+      fertilizer: costFertilizer,
+      pesticide: costPesticide,
+      labour: costLabour,
+      machinery: costMachinery,
+      irrigation: costIrrigation,
+      transport: costTransport,
+      other: costOther,
+    };
+  }
+
+  async function saveApplicationDraft() {
+    if (!selectedLender) {
+      setError("Approve a lender invitation before saving an application draft.");
+      return;
+    }
+    const clientId = `loan-${Date.now()}`;
+    await enqueueOfflineCapture({
+      id: clientId,
+      kind: "loan_application",
+      payload: applicationDraftPayload(),
+      createdAt: new Date().toISOString(),
+    });
+    refreshQueue();
+    setNotice("Application draft saved on this device. It is not submitted until synchronisation succeeds.");
+  }
+
   async function submitApplication() {
     if (!selectedLender) {
       setError("Approve a lender invitation before submitting an application.");
       return;
     }
-    const { error: applicationError } = await supabase.rpc("submit_own_loan_application", {
+    const clientId = `loan-${Date.now()}`;
+    const payload = applicationDraftPayload();
+    if (!session) {
+      await enqueueOfflineCapture({ id: clientId, kind: "loan_application", payload, createdAt: new Date().toISOString() });
+      refreshQueue();
+      setNotice("Application draft saved on this device. It is not submitted until synchronisation succeeds.");
+      return;
+    }
+    const { error: applicationError } = await supabase.rpc("submit_own_loan_application_once", {
+      p_client_id: clientId,
       p_organisation_id: selectedLender,
       p_loan_amount: Number(applicationAmount),
       p_term_months: Number(applicationTerm),
@@ -911,11 +1012,19 @@ export default function App() {
       p_transport_cost: costTransport ? Number(costTransport) : null,
       p_other_cost: costOther ? Number(costOther) : null,
     });
-    if (applicationError) setError("Unable to submit this application.");
-    else {
-      setNotice("Application submitted. The server recalculates repayment coverage.");
-      await loadWorkspace();
+    if (applicationError) {
+      const message = applicationError.message || "";
+      if (/network|fetch|offline|timeout/i.test(message)) {
+        await enqueueOfflineCapture({ id: clientId, kind: "loan_application", payload, createdAt: new Date().toISOString() });
+        refreshQueue();
+        setNotice("The connection failed. The draft is saved on this device and is not submitted yet.");
+        return;
+      }
+      setError(message || "Unable to submit this application.");
+      return;
     }
+    setNotice("Application submitted. The server recalculates repayment coverage.");
+    await loadWorkspace();
   }
 
   async function uploadDocument(fromCamera: boolean) {
@@ -1255,7 +1364,19 @@ export default function App() {
                   {farmerTab === "loans" ? (
                     <>
                       <Text style={styles.notice}>{copy.yieldNote}</Text>
-                      {applications.map((item) => <Text key={String(item.application_id)} style={styles.notice}>{String(item.organisation_name)} · {String(item.workflow_status)}</Text>)}
+                      {applications.map((item) => (
+                        <Text key={String(item.application_id)} style={styles.notice}>
+                          {String(item.organisation_name)} · {String(item.workflow_status)}
+                          {item.loan_amount == null ? "" : ` · ${formatTzs(Number(item.loan_amount), locale)}`}
+                          {item.term_months == null ? "" : ` · ${String(item.term_months)} months`}
+                          {item.loan_purpose ? ` · ${String(item.loan_purpose)}` : ""}
+                        </Text>
+                      ))}
+                      {queueItems.filter((item) => item.kind === "loan_application").map((item) => (
+                        <Text key={item.id} style={styles.notice}>
+                          Local draft · {item.payload.amount} · {item.status}. Not submitted until synchronisation succeeds.
+                        </Text>
+                      ))}
                       {loans.map((item) => <Text key={String(item.loan_id)} style={styles.notice}>{String(item.organisation_name)} · {formatTzs(Number(item.principal ?? 0), locale)} · {String(item.status)}</Text>)}
                       {repayments.map((item, index) => <Text key={`${item.loan_id}-${index}`} style={styles.notice}>Due {String(item.due_date)} · {formatTzs(Number(item.amount_due ?? 0), locale)}</Text>)}
                       {linkedLenders.map((lender) => (
@@ -1277,6 +1398,7 @@ export default function App() {
                       <Field label={copy.irrigationCost} value={costIrrigation} onChange={setCostIrrigation} />
                       <Field label={copy.transportCost} value={costTransport} onChange={setCostTransport} />
                       <Field label={copy.otherCost} value={costOther} onChange={setCostOther} />
+                      <Pressable style={styles.secondaryButton} onPress={() => void saveApplicationDraft()}><Text style={styles.secondaryButtonText}>Save draft on this device</Text></Pressable>
                       <Pressable style={styles.button} onPress={() => void submitApplication()}><Text style={styles.buttonText}>Submit application</Text></Pressable>
                     </>
                   ) : null}

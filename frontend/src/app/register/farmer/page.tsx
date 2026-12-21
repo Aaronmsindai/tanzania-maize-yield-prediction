@@ -36,7 +36,16 @@ export default function FarmerRegisterPage() {
         email: email.trim().toLowerCase(),
         password,
         options: {
-          data: { full_name: fullName.trim() },
+          data: {
+            full_name: fullName.trim(),
+            agricredit_farmer_registration: {
+              full_name: fullName.trim(),
+              phone: phone.trim(),
+              preferred_language: language,
+            },
+          },
+          emailRedirectTo:
+            `${window.location.origin}/auth/callback?next=${encodeURIComponent("/register/farmer/complete")}`,
         },
       });
 
@@ -47,7 +56,7 @@ export default function FarmerRegisterPage() {
 
       if (!data.session) {
         setMessage(
-          "Your farmer login was created. Confirm your email, then sign in to finish creating the farmer account.",
+          "Your farmer login was created. Confirm your email to finish creating the farmer account.",
         );
         return;
       }

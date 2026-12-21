@@ -205,8 +205,27 @@ Apply the files in filename order. Do not skip a file. Do not apply `bootstrap/l
 - Empty local install of the auth stub plus migrations `000` through `038`: succeeded.
 - SQL tests `001`–`025` on that fresh install: 338 passed.
 - Applying `000` again on an existing local database left the existing tables unchanged.
-- Hosted testing was not run. The testing URL and publishable key are not available here.
+- Hosted testing was not run. The testing project URL is known. The publishable or anon key is not available here.
+
+### 039 `20261221000039_farmer_application_terms_and_drafts.sql`
+
+- Purpose: show a consenting farmer the requested loan amount, term, rate, and purpose; make a mobile application retry return the existing application; and let a platform administrator list organisations and users.
+- Tables and objects: `farmer_application_submissions`, replaced `get_farmer_portal_applications`, `submit_own_loan_application_once`, `list_platform_organisation_overview`, `list_platform_users`.
+- Dependencies: `026`, `028`, `034`, and platform administrator checks.
+- Changes to existing data: none inserted. Existing applications stay unchanged.
+- Security: application terms still require `APPLICATION_STATUS` consent. Review comments and yield assessments are not returned. Submission identifiers are not readable by clients. Platform lists reject a non-administrator.
+- RLS: enabled on `farmer_application_submissions`. Clients have no direct table grant.
+- Destructive: replaces the farmer application status function. The previous return columns remain.
+- Rollback: restore the testing backup.
+- Verification: SQL test `026`, and `supabase/verify/hosted_testing_after_039.sql`.
+
+## Local testing results
+
+- Empty local install of the auth stub plus migrations `000` through `039`: succeeded.
+- SQL tests `001`–`026` on that fresh install: 349 passed.
+- Applying `000` again on an existing local database left the existing tables unchanged.
+- Hosted testing was not run. AgriCredit Pro Testing answered without an API key with HTTP 401. The publishable or anon key is not available here.
 
 ## Approval required
 
-Approve this exact file list, starting with `20261217000000_base_lending_tables.sql` and ending with `038`, before any hosted apply. After approval, apply only to AgriCredit Pro Testing, then run `supabase/verify/hosted_testing_after_038.sql` and re-run authenticated workflows. Do not apply the same files to the original hosted project.
+Approve this exact file list, starting with `20261217000000_base_lending_tables.sql` and ending with `039`, before any hosted apply. After approval, apply only to AgriCredit Pro Testing, then run `supabase/verify/hosted_testing_after_039.sql` and re-run authenticated workflows. Do not apply the same files to the original hosted project.

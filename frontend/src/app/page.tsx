@@ -368,6 +368,11 @@ async function LandingContent() {
             <a href="#consent" className="mt-3 inline-block font-semibold text-white">
               Read the consent explanation
             </a>
+            <div className="mt-3 flex flex-col gap-2">
+              <Link href="/terms">Terms of use</Link>
+              <Link href="/privacy">Privacy notice</Link>
+              <Link href="/verify-email">Email confirmation</Link>
+            </div>
           </div>
         </div>
       </footer>

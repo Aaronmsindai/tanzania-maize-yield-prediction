@@ -16,6 +16,7 @@ export default async function FarmerDashboardPage() {
     { href: "/farmer/loans", label: copy.farmerLoansTitle },
     { href: "/farmer/passport", label: copy.creditPassport },
     { href: "/farmer/notifications", label: copy.notifications },
+    { href: "/farmer/history", label: copy.farmerHistory },
     { href: "/farmer/activity", label: copy.farmerActivity },
     { href: "/account/security", label: copy.accountSecurity },
   ];

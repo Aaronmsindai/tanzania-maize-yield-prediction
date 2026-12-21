@@ -14,6 +14,7 @@ export default function FarmerNav({ locale }: { locale: Locale }) {
     ["/farmer/loans", copy.farmerLoansTitle],
     ["/farmer/passport", copy.creditPassport],
     ["/farmer/notifications", copy.notifications],
+    ["/farmer/history", copy.farmerHistory],
     ["/farmer/activity", copy.farmerActivity],
     ["/account/security", copy.accountSecurity],
   ] as const;

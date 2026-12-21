@@ -23,7 +23,10 @@ export async function proxy(request: NextRequest) {
       request.nextUrl.pathname.startsWith("/stress-test") ||
       request.nextUrl.pathname.startsWith("/seasonal") ||
       request.nextUrl.pathname.startsWith("/integrations") ||
-      request.nextUrl.pathname.startsWith("/monitoring");
+      request.nextUrl.pathname.startsWith("/monitoring") ||
+      request.nextUrl.pathname.startsWith("/terms") ||
+      request.nextUrl.pathname.startsWith("/privacy") ||
+      request.nextUrl.pathname.startsWith("/verify-email");
 
     if (publicPath) {
       return NextResponse.next();

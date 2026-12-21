@@ -39,6 +39,10 @@ async function PlatformAdminContent() {
     : { data: [] };
   const links = [
     { href: "/platform/billing", label: "Subscription billing" },
+    { href: "/platform/usage", label: "Usage" },
+    { href: "/platform/security", label: "Security" },
+    { href: "/platform/settings", label: "System settings" },
+    { href: "/platform/users", label: "Users" },
     ...(account?.hasActiveOrganisationMembership
       ? [{ href: "/workspace", label: copy.openWorkspace }]
       : []),

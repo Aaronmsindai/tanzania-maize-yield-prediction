@@ -5,8 +5,8 @@ This checklist prepares a release decision. It does not authorise production dep
 ## Required before a production decision
 
 1. AgriCredit Pro Testing public URL and publishable or anon key are configured outside chat.
-2. Migrations `025`–`038` are approved in `docs/AGRICREDIT_MIGRATION_PLAN.md` and applied only to the testing project.
-3. `supabase/verify/hosted_testing_after_038.sql` has been run on that testing project.
+2. Migrations `000`–`039` are approved in `docs/AGRICREDIT_MIGRATION_PLAN.md` and applied only to the testing project.
+3. `supabase/verify/hosted_testing_after_039.sql` has been run on that testing project.
 4. The acceptance items in `docs/AGRICREDIT_UAT_CHECKLIST.md` have passed on web, Android, and iOS.
 5. Security checks in `docs/AGRICREDIT_SECURITY_CHECKLIST.md` still hold on the testing project.
 6. Backup and recovery steps in `docs/AGRICREDIT_BACKUP_AND_RECOVERY.md` have been reviewed by the owner.

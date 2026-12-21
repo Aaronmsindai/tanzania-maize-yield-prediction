@@ -6,11 +6,13 @@ Mark each item only after a signed-in walkthrough. A successful build is not acc
 
 ## Farmer
 
-- Register an independent farmer account and sign in.
+- Open `/terms`, `/privacy`, and `/verify-email` without signing in.
+- Register an independent farmer account and sign in. If email confirmation is required, finish registration on `/register/farmer/complete`.
 - Complete the farmer profile and change the password.
 - Register a farm, capture GPS, and record a crop cycle, harvest, and production costs.
 - Receive a lender invitation, review the requested permissions, approve or reject it, and later revoke access.
-- Submit a loan application only to an approved lender and track the status.
+- Submit a loan application only to an approved lender and track the status, including the requested amount, term, rate, and purpose.
+- Open farm history and confirm that lender underwriting notes are absent.
 - Confirm that lender review comments and yield assessments are not visible.
 - Upload an application document and open notifications.
 
@@ -26,13 +28,16 @@ Mark each item only after a signed-in walkthrough. A successful build is not acc
 ## Mobile
 
 - The same farmer and lender accounts work on Android and iOS.
+- Offline farm, crop, field, and loan-application drafts stay on the device until synchronisation succeeds.
+- A repeated loan-application sync returns the existing application and does not create a second one.
 - Offline farm, crop, and field records sync after connectivity returns.
 - A newer server crop record is shown as a conflict. The farmer can keep the server record or explicitly apply the device copy.
 - Signing out hides the previous user's unsynchronised queue.
 
 ## Platform
 
-- A platform administrator can review organisation applications.
+- A platform administrator can review organisation applications, usage, users, security events, system settings, and subscription billing.
+- A non-administrator cannot open the platform pages.
 - Payment webhooks stay rejected while the provider is unconfigured.
 
 ## Not part of this checklist

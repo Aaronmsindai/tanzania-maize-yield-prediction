@@ -63,9 +63,24 @@ async function FarmerLoansContent() {
           application_id: number;
           organisation_name: string;
           workflow_status: string;
+          loan_amount?: number | null;
+          term_months?: number | null;
+          interest_rate?: number | null;
+          loan_purpose?: string | null;
         }) => (
           <li key={application.application_id} className="rounded-xl bg-[#F6F8F7] p-3">
-            {application.organisation_name}: {application.workflow_status}
+            <p>{application.organisation_name}: {application.workflow_status}</p>
+            <p className="mt-1 text-[#52645A]">
+              {application.loan_amount == null ? "Amount not available" : formatTzs(Number(application.loan_amount), locale)}
+              {application.term_months == null ? "" : ` · ${application.term_months} months`}
+              {application.interest_rate == null ? "" : ` · ${application.interest_rate}%`}
+              {application.loan_purpose ? ` · ${application.loan_purpose}` : ""}
+            </p>
+            <p className="mt-1 text-[#718078]">
+              {locale === "sw"
+                ? "Haya ni masharti uliyoomba. Idhini ya mkopo bado ni uamuzi wa afisa."
+                : "These are the terms you requested. Loan approval remains an officer decision."}
+            </p>
           </li>
         ))}
       </ul>
