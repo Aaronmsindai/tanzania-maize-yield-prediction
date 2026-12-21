@@ -35,7 +35,7 @@ The testing project's public URL and publishable or anon key are not available i
 
 ## After configuration
 
-Authenticated testing can start only after the public values are present. Hosted migrations `025`–`038` still require separate approval of `docs/AGRICREDIT_MIGRATION_PLAN.md`. After an approved apply, run `supabase/verify/hosted_testing_after_038.sql` on AgriCredit Pro Testing only.
+Authenticated testing can start only after the public values are present. An empty testing project also needs the approved migration chain, starting with `20261217000000_base_lending_tables.sql`. Confirm the empty state with `supabase/verify/hosted_testing_empty_project.sql`. Hosted apply still requires separate approval of `docs/AGRICREDIT_MIGRATION_PLAN.md`. After an approved apply, run `supabase/verify/hosted_testing_after_038.sql` on AgriCredit Pro Testing only.
 
 ## What not to configure yet
 

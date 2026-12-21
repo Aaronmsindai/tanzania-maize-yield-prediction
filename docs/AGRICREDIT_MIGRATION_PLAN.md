@@ -6,11 +6,31 @@ This plan is for review. It does not authorise applying migrations to any hosted
 - AgriCredit Pro Testing: apply only after the testing project is confirmed and this exact plan is approved.
 - Local databases used for this review: `agricredit_test`, `agricredit_fresh`, `agricredit_upgrade`, `agricredit_release`.
 
-Hosted migrations `025`–`038` have not been applied.
+Hosted migrations have not been applied. AgriCredit Pro Testing was reported with an empty public schema and no migration-history schema.
 
-Apply the files in filename order. Do not skip a file.
+Migrations `001`–`024` cannot initialise that empty project by themselves. Migration `001` alters lending tables that it does not create. The fresh-install sequence therefore starts with `20261217000000_base_lending_tables.sql`.
+
+Apply the files in filename order. Do not skip a file. Do not apply `bootstrap/local_auth_stub.sql` to hosted Supabase.
 
 ## Per-migration assessment
+
+### 000 `20261217000000_base_lending_tables.sql`
+
+- Purpose: create the lending tables that migration `001` alters, so an empty Supabase project can start the chain.
+- Tables and objects: `loan_applications`, `farmers`, `loans`, `repayment_schedule`, `loan_payments`, `application_decision_history`.
+- Dependencies: hosted Auth and the `public` schema. No local auth stub.
+- Changes to existing data: none. Existing tables are left unchanged.
+- Security: row level security is enabled later by migration `003`.
+- RLS: not enabled by this file.
+- Destructive: no.
+- Rollback: restore the testing backup.
+- Verification: `SELECT to_regclass('public.farmers');` returns the table, and a later apply of migration `001` succeeds.
+
+### 001 `20261218000001_multi_organisation_foundation.sql`
+
+- Purpose: create organisations and memberships, then attach existing lending rows to an organisation.
+- Dependencies: the base lending tables from `000`.
+- Empty-project note: on an empty database this file inserts the demo organisation `agricredit-pro-demo`. It does not invent farmer or loan rows.
 
 ### 025 `20261220000025_consent_billing_and_link_integrity.sql`
 
@@ -182,11 +202,11 @@ Apply the files in filename order. Do not skip a file.
 
 ## Local testing results
 
-- Fresh local install through `038`: succeeded.
-- SQL tests `001`–`024` on `agricredit_test` and `agricredit_fresh`: 330 passed.
-- Upgrade database received `038`. Tests `016`–`024` passed there: 93 passed.
+- Empty local install of the auth stub plus migrations `000` through `038`: succeeded.
+- SQL tests `001`–`025` on that fresh install: 338 passed.
+- Applying `000` again on an existing local database left the existing tables unchanged.
 - Hosted testing was not run. The testing URL and publishable key are not available here.
 
 ## Approval required
 
-Approve this exact file list, including `038`, before any hosted apply. After approval, apply only to AgriCredit Pro Testing, then run `supabase/verify/hosted_testing_after_038.sql` and re-run authenticated workflows. Do not apply the same files to the original hosted project.
+Approve this exact file list, starting with `20261217000000_base_lending_tables.sql` and ending with `038`, before any hosted apply. After approval, apply only to AgriCredit Pro Testing, then run `supabase/verify/hosted_testing_after_038.sql` and re-run authenticated workflows. Do not apply the same files to the original hosted project.

@@ -5,8 +5,8 @@ This document prepares web, Android, and iOS release work. It does not authorise
 ## Current readiness
 
 - Implementation branch: `cursor/agricredit-pro-implementation-23f3`.
-- Migrations `001`–`038` apply on a fresh local PostgreSQL database.
-- SQL tests `001`–`024` are the local database checks.
+- An empty local database can be initialised with the auth stub and migrations from `000` through `038`.
+- SQL tests `001`–`025` are the local database checks.
 - Hosted production Supabase has not been contacted.
 - The separate testing project AgriCredit Pro Testing is not connected in this environment. Authenticated workflows cannot be verified until its public URL and publishable or anon key are provided through a secure environment, not chat.
 - The web development server can render public pages without Supabase configuration. Sign-in and protected workflows cannot run until those public keys are provided.
@@ -35,7 +35,7 @@ Local order:
 
 1. `supabase/bootstrap/local_auth_stub.sql`
 2. `supabase/bootstrap/base_lending_schema.sql`
-3. Every file in `supabase/migrations/` in filename order, currently through `20261220000038_webhook_event_consolidation.sql`
+3. Every file in `supabase/migrations/` in filename order, starting with `20261217000000_base_lending_tables.sql` and ending with `20261220000038_webhook_event_consolidation.sql`
 
 Migration `037` adds organisation profile updates and unconfigured delivery channels. Migration `038` keeps one webhook event log and drops the duplicate table added by `037`.
 
@@ -72,7 +72,7 @@ Production Android signing, Google Play upload, iOS archives, and TestFlight req
 ## Remaining release steps
 
 1. Provide the testing Supabase URL and publishable or anon key through the secure environment.
-2. Apply migrations `025`–`038` to that testing project only after the migration plan is approved.
+2. Apply the approved chain, starting with `20261217000000_base_lending_tables.sql` and continuing through `038`, to that testing project only after the migration plan is approved.
 3. Verify farmer registration, invitation consent, farm updates, loan review, disbursement, and repayment against the testing project.
 4. Test the Expo app on an Android device or emulator, then confirm iOS on macOS with Xcode.
 5. Configure billing only after a real provider and webhook secret exist.

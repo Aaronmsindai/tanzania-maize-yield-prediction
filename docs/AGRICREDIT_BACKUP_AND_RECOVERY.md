@@ -7,7 +7,7 @@ This procedure is for operators. It does not authorise a production restore.
 1. Confirm the target is AgriCredit Pro Testing, not the original hosted project.
 2. Take a hosted backup or point-in-time snapshot using the Supabase project controls.
 3. Record the migration file list and the backup time.
-4. Apply migrations in filename order only after the plan is approved.
+4. Apply migrations in filename order only after the plan is approved. An empty testing project starts with `20261217000000_base_lending_tables.sql`.
 5. If an apply fails, stop and restore the testing project from the pre-migration backup. Do not continue to the next file.
 
 ## Local disposable databases

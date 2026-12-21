@@ -19,7 +19,7 @@ Web and mobile must use the same testing project. Production must use a differen
 
 1. Review `docs/AGRICREDIT_MIGRATION_PLAN.md`.
 2. Back up AgriCredit Pro Testing.
-3. Apply migrations in filename order only after explicit approval.
+3. On an empty testing project, start with `20261217000000_base_lending_tables.sql`, then apply the remaining files in filename order only after explicit approval.
 4. Do not apply the same files to the original hosted project.
 5. If an apply fails, restore the testing backup. See `docs/AGRICREDIT_BACKUP_AND_RECOVERY.md`.
 

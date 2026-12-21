@@ -25,7 +25,7 @@ The older Streamlit prototype in `app.py` remains historical research code. Its 
 1. Copy `frontend/.env.example` to `frontend/.env.local` and set the testing project's public URL and publishable or anon key. Do not put a service-role key in the client.
 2. In `frontend/`, run `npm install`, `npm test`, and `npm run dev`.
 3. Copy `mobile/.env.example` and set the same testing project URL and anon key.
-4. Install the local database as described in `supabase/README.md`.
+4. Install the local database as described in `supabase/README.md`. An empty project needs `20261217000000_base_lending_tables.sql` before migration `001`.
 
 Authenticated workflows require a non-production Supabase project. This repository does not include hosted credentials.
 
@@ -42,6 +42,7 @@ Authenticated workflows require a non-production Supabase project. This reposito
 - Backup and recovery: `docs/AGRICREDIT_BACKUP_AND_RECOVERY.md`
 - User acceptance checklist: `docs/AGRICREDIT_UAT_CHECKLIST.md`
 - Production release checklist: `docs/AGRICREDIT_PRODUCTION_RELEASE_CHECKLIST.md`
+- Final completion report: `docs/AGRICREDIT_FINAL_COMPLETION_REPORT.md`
 
 ## Release boundaries
 
