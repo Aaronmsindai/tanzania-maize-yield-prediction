@@ -19,7 +19,7 @@ This guide describes the product as implemented. It does not replace a live walk
 2. Administrators can change another active member's role. They cannot change their own role, and the last administrator cannot be moved off that role.
 3. Field officers can register farmers, invite them, and record field visits. They cannot approve loans or record repayments.
 4. Credit officers review applications and record findings. Approval, rejection, or a request for more information is a human decision.
-5. Loan managers and administrators record disbursement and repayments.
+5. Loan managers and administrators authorise an approved application, which creates the loan, and record repayments.
 6. Auditors can read organisation activity. They do not receive write access from the auditor role.
 
 ## Subscriptions

@@ -40,6 +40,8 @@ Authenticated workflows require a non-production Supabase project. This reposito
 - Model evaluation: `docs/AGRICREDIT_MODEL_EVALUATION.md`
 - Agricultural data integrations: `docs/AGRICREDIT_AGRICULTURAL_DATA.md`
 - Backup and recovery: `docs/AGRICREDIT_BACKUP_AND_RECOVERY.md`
+- User acceptance checklist: `docs/AGRICREDIT_UAT_CHECKLIST.md`
+- Production release checklist: `docs/AGRICREDIT_PRODUCTION_RELEASE_CHECKLIST.md`
 
 ## Release boundaries
 

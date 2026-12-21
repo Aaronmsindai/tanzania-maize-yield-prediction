@@ -16,6 +16,9 @@ These notes describe the current development branch. They are not a production r
 - Unconfigured email, SMS, and push delivery channels.
 - Webhook rejection while the payment provider is unconfigured.
 - Experimental yield-class evaluation, including feature importance. The score is not a repayment probability.
+- Mobile loan authorisation for organisation administrators and loan managers.
+- Offline crop-cycle conflict review, with an explicit choice to keep the server record or apply the device copy.
+- Shared farmer navigation across the web farmer pages.
 
 ## Not included
 

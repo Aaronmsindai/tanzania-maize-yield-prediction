@@ -18,7 +18,7 @@ Local databases `agricredit_test`, `agricredit_fresh`, `agricredit_upgrade`, and
 
 - Web and mobile clients do not store service-role credentials.
 - Offline mobile captures stay on the device, keyed to the signed-in user, until the server accepts them.
-- A failed sync keeps the local record and can be retried. A newer server record is marked as a conflict and is not overwritten.
+- A failed sync keeps the local record and can be retried. A newer server record is marked as a conflict and is not overwritten. The farmer can then keep the server record or explicitly apply the device copy.
 
 ## What this environment has not done
 
